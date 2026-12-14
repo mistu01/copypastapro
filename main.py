@@ -197,12 +197,18 @@ class CopyPastaApp:
             img_hash = meta.get("hash", "")
             self._last_image_hash = img_hash
             self._last_image_time = time.time()
-            self.paste_helper.set_clipboard_image(meta["image_path"], qimg=qimg, image_hash=img_hash)
+            copied = self.paste_helper.set_clipboard_image(meta["image_path"], qimg=qimg, image_hash=img_hash)
             self.db.add_image_item(meta)
             self.floating_bar.refresh_chips()
             if self.detailed_window.isVisible():
                 self.detailed_window.refresh_clipboard_items()
-        self.detailed_window.toast.show_message("📸 Screenshot copied to clipboard & history!")
+        if not meta:
+            message = "Couldn't save the screenshot."
+        elif not copied:
+            message = "Screenshot saved to history. Couldn't copy it to the clipboard."
+        else:
+            message = "📸 Screenshot copied to clipboard & history!"
+        self.detailed_window.toast.show_message(message)
 
     def _on_screenshot_saved(self, filepath: str):
         meta = save_image_from_file(filepath)

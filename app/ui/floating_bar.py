@@ -688,20 +688,19 @@ class FloatingBar(QWidget):
     def _on_chip_clicked(self, item: Dict[str, Any]):
         content = item["content"]
         content_type = item.get("content_type", "text")
-        self.db.touch_item(item["id"])
-
+        target = None
         if content_type == "image":
-            try:
-                meta = json.loads(content)
-                self.paste_helper.set_clipboard_image(meta.get("image_path", ""), meta.get("source_path", ""))
-            except Exception as e:
-                print(f"[FloatingBar] Error setting clipboard image: {e}")
+            target = self.paste_helper.capture_foreground_window()
+            if not self.paste_helper.copy_history_image(content):
+                QToolTip.showText(QCursor.pos(), "Couldn't copy this image. Try again.")
+                return
         else:
             self.paste_helper.set_clipboard_text(content)
 
+        self.db.touch_item(item["id"])
         auto_paste = self.db.get_bool_setting("auto_paste_on_select", True)
         if auto_paste:
-            self.paste_helper.restore_focus_and_paste()
+            self.paste_helper.restore_focus_and_paste(target)
 
         self.item_clicked.emit(content)
         # Note: Do not refresh_chips here so the entry position remains stable and doesn't shift on paste!

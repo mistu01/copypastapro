@@ -1,3 +1,4 @@
-### What's Changed in v1.3.40
-- **Startup Hotfix**: Added missing `Any` typing import in `app/paste_helper.py` that prevented `v1.3.39` from launching.
-- **Large Screenshot `Ctrl + V` Fix**: Unified screenshot copy via `PasteHelper.set_clipboard_image`, eliminated 4× redundant PNG encoding, and normalized to `Format_RGB32`.
+### What's Changed in v1.3.41
+- The detailed clipboard and pill bar now use the original image file if the cached copy is unavailable. If neither loads, the app warns you and skips the paste.
+- Selecting an image no longer adds it back to history. You can still paste the same image again with `Ctrl + V`.
+- Automatic paste waits for the target window to regain focus before sending `Ctrl + V`.

@@ -6,6 +6,7 @@ text into whatever input field was selected.
 
 import time
 import os
+import json
 import threading
 import ctypes
 from typing import Optional, Any
@@ -108,23 +109,30 @@ class PasteHelper:
                 except Exception:
                     time.sleep(0.01)
 
+    def copy_history_image(self, content: str) -> bool:
+        try:
+            meta = json.loads(content)
+            if not isinstance(meta, dict):
+                return False
+            return self.set_clipboard_image(
+                meta.get("image_path", ""), meta.get("source_path"), image_hash=meta.get("hash")
+            )
+        except (ValueError, TypeError):
+            return False
+
     def set_clipboard_image(
         self,
         image_path: str,
         source_path: Optional[str] = None,
         qimg: Optional[Any] = None,
         image_hash: Optional[str] = None,
-    ):
+    ) -> bool:
         """
         Set clipboard image safely in all standard Windows formats:
         1. Native QImage (Windows CF_DIB / CF_DIBV5 for Paint, Office, Photoshop)
         2. Raw "image/png" MIME payload for modern apps (Discord, Slack, Browsers, WhatsApp)
         3. File URL for Windows File Explorer and file drops
         """
-        self.last_copied_image_path = image_path
-        self.last_copied_image_hash = image_hash
-        self.last_paste_time = time.time()
-
         try:
             from PySide6.QtWidgets import QApplication
             from PySide6.QtGui import QClipboard, QImage
@@ -132,15 +140,18 @@ class PasteHelper:
 
             app = QApplication.instance()
             if not app:
-                return
+                return False
             clip = app.clipboard()
 
             if qimg is None or qimg.isNull():
-                if not image_path or not os.path.isfile(image_path):
-                    return
-                qimg = QImage(image_path)
-            if qimg.isNull():
-                return
+                for path in (image_path, source_path):
+                    if path and os.path.isfile(path):
+                        qimg = QImage(path)
+                        if not qimg.isNull():
+                            image_path = path
+                            break
+                else:
+                    return False
 
             # Normalize away premultiplied alpha so CF_DIB / CF_DIBV5 renders cleanly in all apps
             if qimg.format() == QImage.Format_ARGB32_Premultiplied:
@@ -168,14 +179,16 @@ class PasteHelper:
                 ba = QByteArray()
                 buf = QBuffer(ba)
                 buf.open(QIODevice.WriteOnly)
-                qimg.save(buf, "PNG")
+                if not qimg.save(buf, "PNG"):
+                    return False
                 buf.close()
             mime_data.setData("image/png", ba)
 
             # 3. File URL if source or cached file exists (allows pasting as file in Explorer)
-            target_file = source_path if (source_path and os.path.exists(source_path)) else image_path
-            if target_file and os.path.exists(target_file):
-                mime_data.setUrls([QUrl.fromLocalFile(target_file)])
+            target_file = source_path if source_path and os.path.isfile(source_path) else image_path
+            url = QUrl.fromLocalFile(target_file) if target_file and os.path.isfile(target_file) else None
+            if url:
+                mime_data.setUrls([url])
 
             # Wait briefly if another app has the Windows clipboard open before OleSetClipboard
             if HAS_WIN32:
@@ -187,10 +200,17 @@ class PasteHelper:
                     except Exception:
                         time.sleep(0.01)
 
+            # dataChanged can run synchronously. Match the URL Qt actually publishes,
+            # including its normalized Windows separators, before notifying listeners.
+            self.last_copied_image_path = url.toLocalFile() if url else None
+            self.last_copied_image_hash = image_hash
+            self.last_paste_time = time.time()
             clip.setMimeData(mime_data, QClipboard.Clipboard)
-            app.processEvents()
+            # Don't dispatch nested UI events while the clicked card is still active.
+            return clip.ownsClipboard() or clip.mimeData() is mime_data
         except Exception as e:
             print(f"[PasteHelper] Error setting clipboard image: {e}")
+            return False
 
     def restore_focus_and_paste(self, target_hwnd: Optional[int] = None):
         """
@@ -213,10 +233,18 @@ class PasteHelper:
             hwnd_to_use = target_hwnd or current_fore or self.last_foreground_hwnd
 
             # Only bring to foreground if target is not already the foreground window
-            if hwnd_to_use and HAS_WIN32 and win32gui.IsWindow(hwnd_to_use):
+            if hwnd_to_use and HAS_WIN32:
+                if not win32gui.IsWindow(hwnd_to_use):
+                    return
                 if current_fore != hwnd_to_use:
                     self._force_window_to_foreground(hwnd_to_use)
-                    time.sleep(0.02)
+                    # Activation is asynchronous. Never paste into the wrong app
+                    # when the target is slow to activate or Windows denies focus.
+                    deadline = time.monotonic() + 0.35
+                    while user32.GetForegroundWindow() != hwnd_to_use:
+                        if time.monotonic() >= deadline:
+                            return
+                        time.sleep(0.01)
 
             # Send simulated Ctrl+V with hardware scan codes
             self._simulate_ctrl_v()

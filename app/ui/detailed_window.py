@@ -1647,19 +1647,16 @@ class DetailedWindow(QWidget):
         content = item["content"]
         content_type = item.get("content_type", "text")
 
-        self.db.touch_item(item_id)
-
+        target = None
         if content_type == "image":
-            try:
-                meta = json.loads(content)
-                img_path = meta.get("image_path", "")
-                src_path = meta.get("source_path", "")
-                self.paste_helper.set_clipboard_image(img_path, src_path)
-            except Exception as e:
-                print(f"[DetailedWindow] Error setting clipboard image: {e}")
+            target = self.paste_helper.last_foreground_hwnd
+            if not self.paste_helper.copy_history_image(content):
+                self.toast.show_message("Couldn't copy this image. Try again.")
+                return
         else:
             self.paste_helper.set_clipboard_text(content)
 
+        self.db.touch_item(item_id)
         auto_paste = self.db.get_bool_setting("auto_paste_on_select", True)
         if not self.keep_open:
             self.hide()
@@ -1668,7 +1665,7 @@ class DetailedWindow(QWidget):
 
         if auto_paste:
             self.toast.show_message("Pasting into active window...")
-            self.paste_helper.restore_focus_and_paste()
+            self.paste_helper.restore_focus_and_paste(target)
         else:
             self.toast.show_message("Copied to clipboard!")
 
