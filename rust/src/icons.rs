@@ -40,7 +40,11 @@ pub fn icon_button(
         );
         draw_fn(p, rect.shrink(size * 0.22));
     }
-    resp.on_hover_text(tooltip)
+    if tooltip.is_empty() {
+        resp
+    } else {
+        resp.on_hover_text(tooltip)
+    }
 }
 
 /// Small inline icon button (no heavy box, subtle hover highlight).
@@ -62,7 +66,11 @@ pub fn small_icon_button(
         }
         draw_fn(p, rect.shrink(size * 0.18));
     }
-    resp.on_hover_text(tooltip)
+    if tooltip.is_empty() {
+        resp
+    } else {
+        resp.on_hover_text(tooltip)
+    }
 }
 
 /// 6-dot vertical grip handle for dragging windows.

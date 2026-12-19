@@ -1,2 +1,2 @@
-### What's Changed in v2.0.6
-- **Restored Rectangle Fill Mode & Intensity Slider**: Added the dedicated rectangle fill toggle icon button in the screenshot toolbar (cycles `Outline` → `Translucent Tint` → `Solid Opaque / Mask`, also toggled via the **`F`** key) plus a live **fill intensity slider** (`10%–95%`, default `28%`) in translucent mode. Fill is rendered both in live preview and in copied/saved PNG output.
+### What's Changed in v2.0.7
+- **Removed Pill Bar Hover Tooltips**: Removed overlapping hover tooltip popups (e.g. `[MAIL] Click to paste`) from the compact floating pill bar for a cleaner, unobstructed bar.

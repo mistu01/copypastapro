@@ -117,8 +117,7 @@ impl FloatingBar {
                                                 )
                                             })
                                             .inner
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .on_hover_text("Click to copy & paste 2FA code");
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
 
                                         if code_btn.clicked() {
                                             clipboard::set_clipboard_text(
@@ -137,7 +136,7 @@ impl FloatingBar {
                                         let close_r = icons::small_icon_button(
                                             ui,
                                             16.0,
-                                            "Dismiss live 2FA",
+                                            "",
                                             |p, r| {
                                                 icons::draw_close(p, r, egui::Color32::BLACK);
                                             },
@@ -158,7 +157,7 @@ impl FloatingBar {
                     if !self.collapsed {
                         let items_snapshot = self.items.clone();
                         for item in items_snapshot {
-                            let (_, _, type_tag) = content_type_color(&item.content_type);
+                            let (_, _, _) = content_type_color(&item.content_type);
                             let is_image = item.content_type == "image";
                             let label = if is_image {
                                 if let Some(meta) = item.image_meta() {
@@ -214,7 +213,7 @@ impl FloatingBar {
                                     egui::Id::new(("pill_chip", item.id)),
                                     egui::Sense::click(),
                                 )
-                                .on_hover_text(format!("[{type_tag}] Click to paste"));
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
 
                             if chip_resp.hovered() {
                                 ui.painter().rect_stroke(
@@ -273,11 +272,7 @@ impl FloatingBar {
                         28.0,
                         BG_SURFACE,
                         ACCENT_YELLOW,
-                        if is_collapsed {
-                            "Expand Pill Bar"
-                        } else {
-                            "Compact Pill Bar"
-                        },
+                        "",
                         |p, r| {
                             if is_collapsed {
                                 icons::draw_chevron_right(p, r, ACCENT_YELLOW);
@@ -298,7 +293,7 @@ impl FloatingBar {
                         28.0,
                         ACCENT_CYAN,
                         BORDER_BLACK,
-                        "Take Screenshot (PrtScn)",
+                        "",
                         |p, r| icons::draw_camera(p, r, egui::Color32::BLACK),
                     )
                     .clicked()
@@ -312,7 +307,7 @@ impl FloatingBar {
                         28.0,
                         ACCENT_YELLOW,
                         BORDER_BLACK,
-                        "Open Clipboard Manager (Win+V)",
+                        "",
                         |p, r| icons::draw_grid(p, r, egui::Color32::BLACK),
                     )
                     .clicked()
@@ -326,7 +321,7 @@ impl FloatingBar {
                         28.0,
                         BG_SURFACE,
                         ACCENT_CORAL,
-                        "Minimize to System Tray",
+                        "",
                         |p, r| icons::draw_minus(p, r, TEXT_PRIMARY),
                     )
                     .clicked()
