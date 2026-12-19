@@ -31,6 +31,7 @@ impl TrayController {
         let icon = load_or_generate_icon();
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
             .with_tooltip(format!("{APP_NAME} - Windows Clipboard Manager & 2FA"))
             .with_icon(icon)
             .build()

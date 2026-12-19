@@ -1,4 +1,2 @@
-### What's Changed in v2.0.2
-- **Critical Fix — Tray & Hotkeys Unresponsive When Bar Hidden**: Previously, when `floating_bar_enabled` was `false`, the root `eframe` viewport started with `with_visible(false)`, which caused `winit` to stop running `update()` — making tray menu items, `Win+V`, `Ctrl+Shift+V`, `PrintScreen`, and even `Exit` completely unresponsive.
-- **Always-Alive Offscreen Host Viewport**: The root viewport is now a 1x1 transparent offscreen host (`visible(true)`, no taskbar, mouse passthrough), while the Floating Pill Bar and Detailed Flyout are independent child viewports that can be freely toggled without freezing the event loop.
-- **Instant Background Wakeup**: Added `wake_ui()` (`egui::Context::request_repaint()`) whenever the tray, global hotkey hooks, or clipboard monitor emit an event.
+### What's Changed in v2.0.3
+- **Fixed System Tray Left-Click**: Disabled `menu_on_left_click` on `TrayIconBuilder` so left-clicking the notification tray icon restores/opens the floating bar (or toggles the clipboard manager), while right-clicking opens the context menu as expected.
