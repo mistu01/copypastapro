@@ -36,6 +36,24 @@ use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE}
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
+fn load_window_icon() -> egui::IconData {
+    let bytes = include_bytes!("../../app_icon.png");
+    if let Ok(img) = image::load_from_memory(bytes) {
+        let rgba = img.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        return egui::IconData {
+            rgba: rgba.into_raw(),
+            width,
+            height,
+        };
+    }
+    egui::IconData {
+        rgba: vec![0xFF, 0xE6, 0x00, 0xFF],
+        width: 1,
+        height: 1,
+    }
+}
+
 fn check_single_instance() -> Option<HANDLE> {
     let wide: Vec<u16> = APP_MUTEX_NAME
         .encode_utf16()
@@ -331,6 +349,7 @@ impl eframe::App for CopyPastaApp {
             let vp_id = egui::ViewportId::from_hash_of("detailed_flyout_window");
             let builder = egui::ViewportBuilder::default()
                 .with_title(APP_NAME)
+                .with_icon(std::sync::Arc::new(load_window_icon()))
                 .with_position(self.detailed_pos)
                 .with_inner_size(egui::vec2(470.0, 630.0))
                 .with_min_inner_size(egui::vec2(380.0, 420.0))
