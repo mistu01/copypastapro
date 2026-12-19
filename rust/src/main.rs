@@ -50,11 +50,17 @@ fn check_single_instance() -> Option<HANDLE> {
     }
 }
 
-fn default_bar_position() -> egui::Pos2 {
+fn load_bar_position(db: &Database) -> egui::Pos2 {
+    let x = db.get_i64_setting("floating_bar_x", -1);
+    let y = db.get_i64_setting("floating_bar_y", -1);
     unsafe {
         let sw = GetSystemMetrics(SM_CXSCREEN).max(800) as f32;
         let sh = GetSystemMetrics(SM_CYSCREEN).max(600) as f32;
-        egui::pos2(((sw - 780.0) * 0.5).max(20.0), (sh - 120.0).max(20.0))
+        if x >= 0 && y >= 0 && (x as f32) < sw - 80.0 && (y as f32) < sh - 40.0 {
+            egui::pos2(x as f32, y as f32)
+        } else {
+            egui::pos2(((sw - 520.0) * 0.5).max(20.0), (sh - 120.0).max(20.0))
+        }
     }
 }
 
@@ -99,6 +105,7 @@ impl CopyPastaApp {
         let floating_bar = FloatingBar::new(&db);
         let detailed_window = DetailedWindow::new(&db);
 
+        let bar_pos = load_bar_position(&db);
         Self {
             db,
             paste_helper,
@@ -112,7 +119,7 @@ impl CopyPastaApp {
             totp_dialog: TotpDialog::new(),
             toast: ToastState::default(),
             should_exit: false,
-            bar_pos: default_bar_position(),
+            bar_pos,
             detailed_pos: default_detailed_position(),
             focus_detailed_next: false,
         }
@@ -210,7 +217,7 @@ impl eframe::App for CopyPastaApp {
         }
 
         // Keep polling gently as fallback alongside instant wake_ui() calls.
-        ctx.request_repaint_after(Duration::from_millis(120));
+        ctx.request_repaint_after(Duration::from_millis(250));
 
         // 1. Floating Pill Bar Viewport (independent of always-alive 1x1 host)
         if self.floating_bar.visible {
@@ -218,7 +225,7 @@ impl eframe::App for CopyPastaApp {
             let builder = egui::ViewportBuilder::default()
                 .with_title(format!("{APP_NAME} Bar"))
                 .with_position(self.bar_pos)
-                .with_inner_size(egui::vec2(780.0, 68.0))
+                .with_inner_size(self.floating_bar.current_size())
                 .with_decorations(false)
                 .with_transparent(true)
                 .with_always_on_top()
@@ -226,17 +233,28 @@ impl eframe::App for CopyPastaApp {
                 .with_resizable(false);
 
             ctx.show_viewport_immediate(vp_id, builder, |ctx, _class| {
+                // Remember last dragged position across minimize / restore & restarts!
+                if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+                    let pos = outer.min;
+                    if pos.x >= 0.0
+                        && pos.y >= 0.0
+                        && ((pos.x - self.bar_pos.x).abs() > 2.0
+                            || (pos.y - self.bar_pos.y).abs() > 2.0)
+                    {
+                        self.bar_pos = pos;
+                        self.db
+                            .set_setting("floating_bar_x", &(pos.x.round() as i64).to_string());
+                        self.db
+                            .set_setting("floating_bar_y", &(pos.y.round() as i64).to_string());
+                    }
+                }
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.floating_bar.visible = false;
                     self.db.set_bool_setting("floating_bar_enabled", false);
                     return;
                 }
                 egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::NONE
-                            .fill(egui::Color32::TRANSPARENT)
-                            .inner_margin(egui::Margin::same(4)),
-                    )
+                    .frame(egui::Frame::NONE.fill(theme::BG_ROOT))
                     .show(ctx, |ui| {
                         match self.floating_bar.render(ui, &self.db, &self.paste_helper) {
                             FloatingBarAction::Expand => {

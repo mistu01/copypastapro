@@ -310,6 +310,115 @@ pub fn draw_chevron_right(p: &egui::Painter, r: Rect, color: Color32) {
     p.line_segment([pos2(mid_x, r.center().y), pos2(left_x, r.max.y - 1.0)], s);
 }
 
+/// Cursor / Select tool icon.
+pub fn draw_cursor(p: &egui::Painter, r: Rect, color: Color32) {
+    let pts = vec![
+        pos2(r.min.x + r.width() * 0.20, r.min.y + r.height() * 0.10),
+        pos2(r.min.x + r.width() * 0.20, r.max.y - r.height() * 0.16),
+        pos2(r.min.x + r.width() * 0.44, r.max.y - r.height() * 0.34),
+        pos2(r.min.x + r.width() * 0.62, r.max.y - r.height() * 0.10),
+        pos2(r.min.x + r.width() * 0.74, r.max.y - r.height() * 0.18),
+        pos2(r.min.x + r.width() * 0.56, r.max.y - r.height() * 0.40),
+        pos2(r.max.x - r.width() * 0.14, r.max.y - r.height() * 0.42),
+    ];
+    p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+}
+
+/// Pen / freehand draw tool icon.
+pub fn draw_pen(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(2.0_f32, color);
+    let tip = pos2(r.min.x + r.width() * 0.16, r.max.y - r.height() * 0.14);
+    let top = pos2(r.max.x - r.width() * 0.14, r.min.y + r.height() * 0.16);
+    p.line_segment([tip, top], s);
+    let nib_a = pos2(r.min.x + r.width() * 0.12, r.max.y - r.height() * 0.10);
+    let nib_b = pos2(r.min.x + r.width() * 0.34, r.max.y - r.height() * 0.16);
+    let nib_c = pos2(r.min.x + r.width() * 0.18, r.max.y - r.height() * 0.34);
+    p.line_segment([nib_a, nib_b], Stroke::new(1.5_f32, color));
+    p.line_segment([nib_a, nib_c], Stroke::new(1.5_f32, color));
+}
+
+/// Highlighter marker tool icon.
+pub fn draw_highlighter(p: &egui::Painter, r: Rect, color: Color32) {
+    let body_start = pos2(r.min.x + r.width() * 0.28, r.max.y - r.height() * 0.28);
+    let body_end = pos2(r.max.x - r.width() * 0.14, r.min.y + r.height() * 0.16);
+    p.line_segment([body_start, body_end], Stroke::new(4.2_f32, color));
+    // Highlighter underline stroke
+    p.line_segment(
+        [
+            pos2(r.min.x + r.width() * 0.10, r.max.y - r.height() * 0.10),
+            pos2(r.max.x - r.width() * 0.14, r.max.y - r.height() * 0.10),
+        ],
+        Stroke::new(2.2_f32, color),
+    );
+}
+
+/// Rectangle annotation tool icon.
+pub fn draw_rect_tool(p: &egui::Painter, r: Rect, color: Color32) {
+    let inner = r.shrink(r.width() * 0.08);
+    p.rect_stroke(
+        inner,
+        CornerRadius::same(1),
+        Stroke::new(2.0_f32, color),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Arrow annotation tool icon.
+pub fn draw_arrow_tool(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(2.0_f32, color);
+    let start = pos2(r.min.x + r.width() * 0.14, r.max.y - r.height() * 0.14);
+    let end = pos2(r.max.x - r.width() * 0.14, r.min.y + r.height() * 0.14);
+    p.line_segment([start, end], s);
+    p.line_segment([end, pos2(end.x - r.width() * 0.34, end.y)], s);
+    p.line_segment([end, pos2(end.x, end.y + r.height() * 0.34)], s);
+}
+
+/// Undo arrow icon.
+pub fn draw_undo(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(2.0_f32, color);
+    let left = pos2(r.min.x + r.width() * 0.14, r.min.y + r.height() * 0.42);
+    let mid = pos2(r.max.x - r.width() * 0.18, r.min.y + r.height() * 0.42);
+    let bot = pos2(r.max.x - r.width() * 0.18, r.max.y - r.height() * 0.18);
+    let bot_l = pos2(r.min.x + r.width() * 0.34, r.max.y - r.height() * 0.18);
+    p.line_segment([left, mid], s);
+    p.line_segment([mid, bot], s);
+    p.line_segment([bot, bot_l], s);
+    p.line_segment([left, pos2(left.x + r.width() * 0.24, left.y - r.height() * 0.22)], s);
+    p.line_segment([left, pos2(left.x + r.width() * 0.24, left.y + r.height() * 0.22)], s);
+}
+
+/// Copy icon (two overlapping rectangles).
+pub fn draw_copy(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(1.7_f32, color);
+    let back = Rect::from_min_max(
+        pos2(r.min.x + r.width() * 0.10, r.min.y + r.height() * 0.10),
+        pos2(r.max.x - r.width() * 0.26, r.max.y - r.height() * 0.26),
+    );
+    let front = Rect::from_min_max(
+        pos2(r.min.x + r.width() * 0.28, r.min.y + r.height() * 0.28),
+        pos2(r.max.x - r.width() * 0.08, r.max.y - r.height() * 0.08),
+    );
+    p.rect_stroke(back, CornerRadius::same(1), s, egui::StrokeKind::Inside);
+    p.rect_stroke(front, CornerRadius::same(1), s, egui::StrokeKind::Inside);
+}
+
+/// Save / floppy icon.
+pub fn draw_save(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(1.7_f32, color);
+    let outer = r.shrink(r.width() * 0.08);
+    p.rect_stroke(outer, CornerRadius::same(2), s, egui::StrokeKind::Inside);
+    let top_slot = Rect::from_min_max(
+        pos2(outer.min.x + outer.width() * 0.22, outer.min.y),
+        pos2(outer.max.x - outer.width() * 0.22, outer.min.y + outer.height() * 0.34),
+    );
+    p.rect_filled(top_slot, CornerRadius::same(1), color);
+    let bot_slot = Rect::from_min_max(
+        pos2(outer.min.x + outer.width() * 0.20, outer.max.y - outer.height() * 0.34),
+        pos2(outer.max.x - outer.width() * 0.20, outer.max.y),
+    );
+    p.rect_stroke(bot_slot, CornerRadius::same(1), Stroke::new(1.3_f32, color), egui::StrokeKind::Inside);
+}
+
 /// Inline non-interactive icon widget.
 pub fn inline_icon(ui: &mut Ui, size: f32, draw_fn: impl FnOnce(&egui::Painter, Rect)) {
     let (rect, _) = icon_rect(ui, size, Sense::hover());

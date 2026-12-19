@@ -3,6 +3,7 @@
 
 use crate::clipboard;
 use crate::database::Database;
+use crate::icons;
 use crate::image_helper::{dynamic_to_color_image, save_rgba_image};
 use crate::paste_helper::PasteHelper;
 use crate::theme::{ACCENT_CORAL, ACCENT_CYAN, ACCENT_MINT, ACCENT_YELLOW, BG_ROOT, BORDER_BLACK};
@@ -303,40 +304,51 @@ impl ScreenshotOverlay {
                                         .inner_margin(Margin::symmetric(8, 5))
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
-                                                let tools = [
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                let tools: [(Tool, &str); 5] = [
                                                     (Tool::Select, "Select"),
                                                     (Tool::Pen, "Pen"),
-                                                    (Tool::Highlighter, "Hi-Lite"),
-                                                    (Tool::Rect, "Rect"),
+                                                    (Tool::Highlighter, "Highlighter"),
+                                                    (Tool::Rect, "Rectangle"),
                                                     (Tool::Arrow, "Arrow"),
                                                 ];
-                                                for (t, name) in tools {
+                                                for (t, tip) in tools {
                                                     let active = self.tool == t;
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new(
-                                                                RichText::new(name)
-                                                                    .color(if active {
-                                                                        Color32::BLACK
-                                                                    } else {
-                                                                        Color32::WHITE
-                                                                    })
-                                                                    .strong()
-                                                                    .size(11.0),
-                                                            )
-                                                            .fill(if active {
-                                                                ACCENT_YELLOW
-                                                            } else {
-                                                                Color32::from_rgb(0x22, 0x25, 0x2E)
-                                                            }),
-                                                        )
-                                                        .clicked()
+                                                    let bg = if active {
+                                                        ACCENT_YELLOW
+                                                    } else {
+                                                        Color32::from_rgb(0x22, 0x25, 0x2E)
+                                                    };
+                                                    let fg = if active {
+                                                        Color32::BLACK
+                                                    } else {
+                                                        Color32::WHITE
+                                                    };
+                                                    if icons::icon_button(ui, 30.0, bg, BORDER_BLACK, tip, |p, r| {
+                                                        match t {
+                                                            Tool::Select => icons::draw_cursor(p, r, fg),
+                                                            Tool::Pen => icons::draw_pen(p, r, fg),
+                                                            Tool::Highlighter => icons::draw_highlighter(p, r, fg),
+                                                            Tool::Rect => icons::draw_rect_tool(p, r, fg),
+                                                            Tool::Arrow => icons::draw_arrow_tool(p, r, fg),
+                                                        }
+                                                    })
+                                                    .clicked()
                                                     {
                                                         self.tool = t;
                                                     }
                                                 }
 
-                                                if ui.small_button("Undo").clicked() {
+                                                if icons::icon_button(
+                                                    ui,
+                                                    30.0,
+                                                    Color32::from_rgb(0x22, 0x25, 0x2E),
+                                                    BORDER_BLACK,
+                                                    "Undo",
+                                                    |p, r| icons::draw_undo(p, r, Color32::WHITE),
+                                                )
+                                                .clicked()
+                                                {
                                                     self.annotations.pop();
                                                 }
 
@@ -350,37 +362,36 @@ impl ScreenshotOverlay {
                                                     Color32::WHITE,
                                                 ] {
                                                     let is_sel = self.color == col;
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new("  ")
-                                                                .fill(col)
-                                                                .stroke(Stroke::new(
-                                                                    if is_sel { 2.5 } else { 1.0 },
-                                                                    if is_sel {
-                                                                        Color32::WHITE
-                                                                    } else {
-                                                                        BORDER_BLACK
-                                                                    },
-                                                                )),
-                                                        )
-                                                        .clicked()
-                                                    {
+                                                    let (sw_rect, sw_resp) = ui.allocate_exact_size(
+                                                        egui::vec2(22.0, 22.0),
+                                                        egui::Sense::click(),
+                                                    );
+                                                    ui.painter().rect(
+                                                        sw_rect,
+                                                        CornerRadius::same(5),
+                                                        col,
+                                                        Stroke::new(
+                                                            if is_sel { 2.5_f32 } else { 1.5_f32 },
+                                                            if is_sel { Color32::WHITE } else { BORDER_BLACK },
+                                                        ),
+                                                        egui::StrokeKind::Inside,
+                                                    );
+                                                    if sw_resp.clicked() {
                                                         self.color = col;
                                                     }
                                                 }
 
                                                 ui.separator();
 
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("Copy")
-                                                                .color(Color32::BLACK)
-                                                                .strong(),
-                                                        )
-                                                        .fill(ACCENT_MINT),
-                                                    )
-                                                    .clicked()
+                                                if icons::icon_button(
+                                                    ui,
+                                                    30.0,
+                                                    ACCENT_MINT,
+                                                    BORDER_BLACK,
+                                                    "Copy to Clipboard",
+                                                    |p, r| icons::draw_copy(p, r, Color32::BLACK),
+                                                )
+                                                .clicked()
                                                 {
                                                     if let Some(cropped) = self.crop_and_flatten(full_rect, sel) {
                                                         if let Some(meta) = save_rgba_image(cropped.clone(), None) {
@@ -399,16 +410,15 @@ impl ScreenshotOverlay {
                                                     }
                                                 }
 
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("Save")
-                                                                .color(Color32::BLACK)
-                                                                .strong(),
-                                                        )
-                                                        .fill(ACCENT_CYAN),
-                                                    )
-                                                    .clicked()
+                                                if icons::icon_button(
+                                                    ui,
+                                                    30.0,
+                                                    ACCENT_CYAN,
+                                                    BORDER_BLACK,
+                                                    "Save PNG",
+                                                    |p, r| icons::draw_save(p, r, Color32::BLACK),
+                                                )
+                                                .clicked()
                                                 {
                                                     if let Some(cropped) = self.crop_and_flatten(full_rect, sel) {
                                                         if let Some(path) = rfd::FileDialog::new()
@@ -433,16 +443,15 @@ impl ScreenshotOverlay {
                                                     }
                                                 }
 
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            RichText::new("Cancel")
-                                                                .color(Color32::WHITE)
-                                                                .strong(),
-                                                        )
-                                                        .fill(ACCENT_CORAL),
-                                                    )
-                                                    .clicked()
+                                                if icons::icon_button(
+                                                    ui,
+                                                    30.0,
+                                                    ACCENT_CORAL,
+                                                    BORDER_BLACK,
+                                                    "Cancel (Esc)",
+                                                    |p, r| icons::draw_close(p, r, Color32::WHITE),
+                                                )
+                                                .clicked()
                                                 {
                                                     action = ScreenshotAction::Cancelled;
                                                 }

@@ -47,6 +47,16 @@ impl FloatingBar {
         self.items = db.get_floating_bar_items(limit);
     }
 
+    pub fn current_size(&self) -> egui::Vec2 {
+        if self.last_sent_size.x > 10.0 && self.last_sent_size.y > 10.0 {
+            self.last_sent_size
+        } else if self.collapsed {
+            vec2(200.0, 50.0)
+        } else {
+            vec2(520.0, 50.0)
+        }
+    }
+
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -55,20 +65,14 @@ impl FloatingBar {
     ) -> FloatingBarAction {
         let mut action = FloatingBarAction::None;
 
-        let inner = egui::Frame::NONE
+        let content_rect = egui::Frame::NONE
             .fill(BG_ROOT)
             .stroke(Stroke::new(2.5_f32, BORDER_BLACK))
-            .corner_radius(CornerRadius::same(13))
-            .inner_margin(Margin::symmetric(10, 7))
-            .shadow(egui::Shadow {
-                offset: [4, 4],
-                blur: 0,
-                spread: 0,
-                color: BORDER_BLACK,
-            })
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(9, 6))
             .show(ui, |ui| {
                 ui.set_height(32.0);
-                ui.horizontal_centered(|ui| {
+                let row = ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
                     // Visible 6-dot drag grip
@@ -330,12 +334,16 @@ impl FloatingBar {
                         action = FloatingBarAction::MinimizeToTray;
                     }
                 });
+                row.response.rect
             });
 
-        // Auto-fit viewport to exact rendered bar size + shadow margin so nothing clips!
-        let desired_w = (inner.response.rect.width() + 14.0).clamp(180.0, 1280.0).ceil();
-        let desired_h = (inner.response.rect.height() + 14.0).clamp(58.0, 80.0).ceil();
-        let desired = vec2(desired_w, desired_h);
+        // Measure EXACT tight inner content bounds (never the expanded panel width!)
+        let content_w = content_rect.inner.width() + 23.0;
+        let content_h = content_rect.inner.height() + 17.0;
+        let desired = vec2(
+            content_w.clamp(170.0, 1280.0).round(),
+            content_h.clamp(46.0, 56.0).round(),
+        );
         if (desired.x - self.last_sent_size.x).abs() > 2.0
             || (desired.y - self.last_sent_size.y).abs() > 2.0
         {
