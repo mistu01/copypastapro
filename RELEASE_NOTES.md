@@ -1,4 +1,4 @@
-### What's Changed in v2.0.1
-- **Vector Icons & Windows Typography**: Replaced all emoji characters (which rendered as missing-glyph boxes in `egui`) with custom crisp Neobrutalist vector icons drawn with `egui::Painter` and loaded native `Segoe UI` font on Windows.
-- **Fixed UI Clipping & Auto-Sizing**: Floating pill bar now auto-resizes to fit all chips, borders, and drop shadows without clipping, and spawns centered near the bottom of the screen. Detailed window cards and segmented tab bar now fit cleanly without overflow.
-- **Fixed Window Dragging**: Added a visible yellow 6-dot drag grip on both the floating pill bar and detailed flyout header (plus draggable title bar & spacer in the detailed window) using non-overlapping `StartDrag` handling.
+### What's Changed in v2.0.2
+- **Critical Fix — Tray & Hotkeys Unresponsive When Bar Hidden**: Previously, when `floating_bar_enabled` was `false`, the root `eframe` viewport started with `with_visible(false)`, which caused `winit` to stop running `update()` — making tray menu items, `Win+V`, `Ctrl+Shift+V`, `PrintScreen`, and even `Exit` completely unresponsive.
+- **Always-Alive Offscreen Host Viewport**: The root viewport is now a 1x1 transparent offscreen host (`visible(true)`, no taskbar, mouse passthrough), while the Floating Pill Bar and Detailed Flyout are independent child viewports that can be freely toggled without freezing the event loop.
+- **Instant Background Wakeup**: Added `wake_ui()` (`egui::Context::request_repaint()`) whenever the tray, global hotkey hooks, or clipboard monitor emit an event.

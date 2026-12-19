@@ -1,6 +1,6 @@
 //! System tray icon and context menu using `tray-icon`.
 
-use crate::state::AppEvent;
+use crate::state::{emit, AppEvent};
 use crate::version::APP_NAME;
 use crossbeam_channel::Sender;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -41,24 +41,12 @@ impl TrayController {
             let rx = MenuEvent::receiver();
             while let Ok(ev) = rx.recv() {
                 match ev.id.0.as_str() {
-                    "open" => {
-                        let _ = tx_menu.send(AppEvent::ToggleDetailedWindow);
-                    }
-                    "screenshot" => {
-                        let _ = tx_menu.send(AppEvent::TriggerScreenshot);
-                    }
-                    "toggle_bar" => {
-                        let _ = tx_menu.send(AppEvent::ToggleFloatingBar);
-                    }
-                    "add_2fa" => {
-                        let _ = tx_menu.send(AppEvent::OpenAddTotp);
-                    }
-                    "settings" => {
-                        let _ = tx_menu.send(AppEvent::OpenSettings);
-                    }
-                    "exit" => {
-                        let _ = tx_menu.send(AppEvent::Exit);
-                    }
+                    "open" => emit(&tx_menu, AppEvent::ToggleDetailedWindow),
+                    "screenshot" => emit(&tx_menu, AppEvent::TriggerScreenshot),
+                    "toggle_bar" => emit(&tx_menu, AppEvent::ToggleFloatingBar),
+                    "add_2fa" => emit(&tx_menu, AppEvent::OpenAddTotp),
+                    "settings" => emit(&tx_menu, AppEvent::OpenSettings),
+                    "exit" => emit(&tx_menu, AppEvent::Exit),
                     _ => {}
                 }
             }
@@ -73,7 +61,7 @@ impl TrayController {
                     ..
                 } = ev
                 {
-                    let _ = tx.send(AppEvent::TrayPrimaryClick);
+                    emit(&tx, AppEvent::TrayPrimaryClick);
                 }
             }
         });

@@ -3,7 +3,7 @@
 //! - Detects text drag-selection and enables quick `'C'` copy without Ctrl.
 //! - Configures registry override for native Windows clipboard history.
 
-use crate::state::AppEvent;
+use crate::state::{emit, AppEvent};
 use crossbeam_channel::Sender;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -195,7 +195,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             // Win + V
             if vk == VK_V && win && !ctrl && !alt && cfg.intercept_win_v.load(Ordering::Relaxed) {
                 if let Some(tx) = HOOK_TX.get() {
-                    let _ = tx.send(AppEvent::ToggleDetailedWindow);
+                    emit(tx, AppEvent::ToggleDetailedWindow);
                 }
                 return 1;
             }
@@ -203,7 +203,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             // Ctrl + Shift + V
             if vk == VK_V && ctrl && shift && !win && !alt && cfg.custom_hotkey_enabled.load(Ordering::Relaxed) {
                 if let Some(tx) = HOOK_TX.get() {
-                    let _ = tx.send(AppEvent::ToggleDetailedWindow);
+                    emit(tx, AppEvent::ToggleDetailedWindow);
                 }
                 return 1;
             }
@@ -211,7 +211,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             // PrintScreen
             if vk == VK_SNAPSHOT && cfg.screenshot_enabled.load(Ordering::Relaxed) {
                 if let Some(tx) = HOOK_TX.get() {
-                    let _ = tx.send(AppEvent::TriggerScreenshot);
+                    emit(tx, AppEvent::TriggerScreenshot);
                 }
                 return 1;
             }
@@ -227,7 +227,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             {
                 cfg.selection_mode.store(false, Ordering::Relaxed);
                 if let Some(tx) = HOOK_TX.get() {
-                    let _ = tx.send(AppEvent::SelectionCCopy);
+                    emit(tx, AppEvent::SelectionCCopy);
                 }
                 return 1;
             }
@@ -236,14 +236,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             if vk == VK_ESCAPE && cfg.selection_mode.load(Ordering::Relaxed) {
                 cfg.selection_mode.store(false, Ordering::Relaxed);
                 if let Some(tx) = HOOK_TX.get() {
-                    let _ = tx.send(AppEvent::SelectionCancelled);
+                    emit(tx, AppEvent::SelectionCancelled);
                 }
             } else if cfg.selection_mode.load(Ordering::Relaxed)
                 && !matches!(vk, VK_LWIN | VK_RWIN | VK_CONTROL | VK_SHIFT | VK_MENU | 0xA0..=0xA5)
             {
                 cfg.selection_mode.store(false, Ordering::Relaxed);
                 if let Some(tx) = HOOK_TX.get() {
-                    let _ = tx.send(AppEvent::SelectionCancelled);
+                    emit(tx, AppEvent::SelectionCancelled);
                 }
             }
         }
@@ -271,12 +271,12 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     if (dx >= 18 || dy >= 18) && elapsed >= 80 && elapsed <= 8000 {
                         cfg.selection_mode.store(true, Ordering::Relaxed);
                         if let Some(tx) = HOOK_TX.get() {
-                            let _ = tx.send(AppEvent::SelectionDetected { x, y });
+                            emit(tx, AppEvent::SelectionDetected { x, y });
                         }
                     } else if cfg.selection_mode.load(Ordering::Relaxed) {
                         cfg.selection_mode.store(false, Ordering::Relaxed);
                         if let Some(tx) = HOOK_TX.get() {
-                            let _ = tx.send(AppEvent::SelectionCancelled);
+                            emit(tx, AppEvent::SelectionCancelled);
                         }
                     }
                 }
@@ -284,7 +284,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     if cfg.selection_mode.load(Ordering::Relaxed) {
                         cfg.selection_mode.store(false, Ordering::Relaxed);
                         if let Some(tx) = HOOK_TX.get() {
-                            let _ = tx.send(AppEvent::SelectionCancelled);
+                            emit(tx, AppEvent::SelectionCancelled);
                         }
                     }
                 }

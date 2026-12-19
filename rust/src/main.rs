@@ -34,6 +34,7 @@ use ui::totp_dialog::TotpDialog;
 use version::{APP_MUTEX_NAME, APP_NAME};
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
 fn check_single_instance() -> Option<HANDLE> {
     let wide: Vec<u16> = APP_MUTEX_NAME
@@ -46,6 +47,22 @@ fn check_single_instance() -> Option<HANDLE> {
             return None;
         }
         Some(mutex)
+    }
+}
+
+fn default_bar_position() -> egui::Pos2 {
+    unsafe {
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(800) as f32;
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(600) as f32;
+        egui::pos2(((sw - 780.0) * 0.5).max(20.0), (sh - 120.0).max(20.0))
+    }
+}
+
+fn default_detailed_position() -> egui::Pos2 {
+    unsafe {
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(800) as f32;
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(600) as f32;
+        egui::pos2(((sw - 460.0) * 0.5).max(20.0), ((sh - 620.0) * 0.5).max(20.0))
     }
 }
 
@@ -62,13 +79,23 @@ struct CopyPastaApp {
     totp_dialog: TotpDialog,
     toast: ToastState,
     should_exit: bool,
+    bar_pos: egui::Pos2,
+    detailed_pos: egui::Pos2,
+    focus_detailed_next: bool,
 }
 
 impl CopyPastaApp {
-    fn new(cc: &eframe::CreationContext<'_>, db: Database, paste_helper: PasteHelper, tx: Sender<AppEvent>, rx: Receiver<AppEvent>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        db: Database,
+        paste_helper: PasteHelper,
+        tx: Sender<AppEvent>,
+        rx: Receiver<AppEvent>,
+    ) -> Self {
         theme::apply_neobrutalist_style(&cc.egui_ctx);
-        let tray = TrayController::new(tx.clone()).ok();
+        state::register_ui_context(cc.egui_ctx.clone());
 
+        let tray = TrayController::new(tx.clone()).ok();
         let floating_bar = FloatingBar::new(&db);
         let detailed_window = DetailedWindow::new(&db);
 
@@ -85,29 +112,36 @@ impl CopyPastaApp {
             totp_dialog: TotpDialog::new(),
             toast: ToastState::default(),
             should_exit: false,
+            bar_pos: default_bar_position(),
+            detailed_pos: default_detailed_position(),
+            focus_detailed_next: false,
         }
     }
 
-    fn process_events(&mut self, ctx: &egui::Context) {
+    fn open_detailed(&mut self) {
+        self.paste_helper.capture_foreground_window();
+        self.detailed_window.refresh_all(&self.db);
+        self.detailed_window.visible = true;
+        self.focus_detailed_next = true;
+    }
+
+    fn process_events(&mut self) {
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 AppEvent::ToggleDetailedWindow => {
                     if self.detailed_window.visible {
                         self.detailed_window.visible = false;
                     } else {
-                        self.paste_helper.capture_foreground_window();
-                        self.detailed_window.refresh_all(&self.db);
-                        self.detailed_window.visible = true;
+                        self.open_detailed();
                     }
                 }
                 AppEvent::OpenSettings => {
                     self.detailed_window.active_tab = DetailedTab::Settings;
-                    self.detailed_window.refresh_all(&self.db);
-                    self.detailed_window.visible = true;
+                    self.open_detailed();
                 }
                 AppEvent::OpenAddTotp => {
                     self.detailed_window.active_tab = DetailedTab::TwoFa;
-                    self.detailed_window.visible = true;
+                    self.open_detailed();
                     self.totp_dialog.open_fresh();
                 }
                 AppEvent::TriggerScreenshot => {
@@ -119,18 +153,19 @@ impl CopyPastaApp {
                     let next = !self.floating_bar.visible;
                     self.floating_bar.visible = next;
                     self.db.set_bool_setting("floating_bar_enabled", next);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(next));
+                    if next {
+                        self.floating_bar.refresh(&self.db);
+                    }
                 }
                 AppEvent::TrayPrimaryClick => {
                     if !self.floating_bar.visible {
                         self.floating_bar.visible = true;
                         self.db.set_bool_setting("floating_bar_enabled", true);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        self.floating_bar.refresh(&self.db);
+                    } else if self.detailed_window.visible {
+                        self.detailed_window.visible = false;
                     } else {
-                        self.detailed_window.visible = !self.detailed_window.visible;
-                        if self.detailed_window.visible {
-                            self.detailed_window.refresh_all(&self.db);
-                        }
+                        self.open_detailed();
                     }
                 }
                 AppEvent::SelectionDetected { x, y } => {
@@ -166,7 +201,7 @@ impl eframe::App for CopyPastaApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.process_events(ctx);
+        self.process_events();
 
         if self.should_exit {
             hotkey::configure_windows_clipboard_override(false);
@@ -174,47 +209,66 @@ impl eframe::App for CopyPastaApp {
             return;
         }
 
-        // Poll events promptly even when idle
-        ctx.request_repaint_after(Duration::from_millis(80));
+        // Keep polling gently as fallback alongside instant wake_ui() calls.
+        ctx.request_repaint_after(Duration::from_millis(120));
 
-        // 1. Root viewport: Compact Floating Pill Bar
+        // 1. Floating Pill Bar Viewport (independent of always-alive 1x1 host)
         if self.floating_bar.visible {
-            egui::CentralPanel::default()
-                .frame(
-                    egui::Frame::NONE
-                        .fill(egui::Color32::TRANSPARENT)
-                        .inner_margin(egui::Margin::same(4)),
-                )
-                .show(ctx, |ui| {
-                    match self.floating_bar.render(ui, &self.db, &self.paste_helper) {
-                        FloatingBarAction::Expand => {
-                            self.paste_helper.capture_foreground_window();
-                            self.detailed_window.refresh_all(&self.db);
-                            self.detailed_window.visible = !self.detailed_window.visible;
-                        }
-                        FloatingBarAction::Screenshot => {
-                            self.detailed_window.visible = false;
-                            self.screenshot_overlay.capture_and_open();
-                        }
-                        FloatingBarAction::MinimizeToTray => {
-                            self.floating_bar.visible = false;
-                            self.db.set_bool_setting("floating_bar_enabled", false);
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                            self.toast.show("Minimized to system tray");
-                        }
-                        FloatingBarAction::Pasted(msg) => {
-                            self.toast.show(msg);
-                            if self.detailed_window.visible {
-                                self.detailed_window.refresh_all(&self.db);
+            let vp_id = egui::ViewportId::from_hash_of("floating_bar_vp");
+            let builder = egui::ViewportBuilder::default()
+                .with_title(format!("{APP_NAME} Bar"))
+                .with_position(self.bar_pos)
+                .with_inner_size(egui::vec2(780.0, 68.0))
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_always_on_top()
+                .with_taskbar(false)
+                .with_resizable(false);
+
+            ctx.show_viewport_immediate(vp_id, builder, |ctx, _class| {
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    self.floating_bar.visible = false;
+                    self.db.set_bool_setting("floating_bar_enabled", false);
+                    return;
+                }
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(egui::Color32::TRANSPARENT)
+                            .inner_margin(egui::Margin::same(4)),
+                    )
+                    .show(ctx, |ui| {
+                        match self.floating_bar.render(ui, &self.db, &self.paste_helper) {
+                            FloatingBarAction::Expand => {
+                                if self.detailed_window.visible {
+                                    self.detailed_window.visible = false;
+                                } else {
+                                    self.open_detailed();
+                                }
                             }
+                            FloatingBarAction::Screenshot => {
+                                self.detailed_window.visible = false;
+                                self.screenshot_overlay.capture_and_open();
+                            }
+                            FloatingBarAction::MinimizeToTray => {
+                                self.floating_bar.visible = false;
+                                self.db.set_bool_setting("floating_bar_enabled", false);
+                                self.toast.show("Minimized to system tray");
+                            }
+                            FloatingBarAction::Pasted(msg) => {
+                                self.toast.show(msg);
+                                if self.detailed_window.visible {
+                                    self.detailed_window.refresh_all(&self.db);
+                                }
+                            }
+                            FloatingBarAction::ClearedTotp => {
+                                self.floating_bar.refresh(&self.db);
+                            }
+                            FloatingBarAction::None => {}
                         }
-                        FloatingBarAction::ClearedTotp => {
-                            self.floating_bar.refresh(&self.db);
-                        }
-                        FloatingBarAction::None => {}
-                    }
-                    self.toast.render(ctx);
-                });
+                        self.toast.render(ctx);
+                    });
+            });
         }
 
         // 2. Detailed Clipboard Manager Flyout Viewport
@@ -222,7 +276,8 @@ impl eframe::App for CopyPastaApp {
             let vp_id = egui::ViewportId::from_hash_of("detailed_flyout_window");
             let builder = egui::ViewportBuilder::default()
                 .with_title(APP_NAME)
-                .with_inner_size(egui::vec2(460.0, 620.0))
+                .with_position(self.detailed_pos)
+                .with_inner_size(egui::vec2(470.0, 630.0))
                 .with_min_inner_size(egui::vec2(380.0, 420.0))
                 .with_decorations(false)
                 .with_transparent(true)
@@ -230,6 +285,10 @@ impl eframe::App for CopyPastaApp {
                 .with_resizable(true);
 
             ctx.show_viewport_immediate(vp_id, builder, |ctx, _class| {
+                if self.focus_detailed_next {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.focus_detailed_next = false;
+                }
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.detailed_window.visible = false;
                     return;
@@ -327,25 +386,18 @@ fn main() -> eframe::Result<()> {
     // Start low-overhead clipboard sequence monitor
     clipboard::start_clipboard_monitor(db.clone(), paste_helper.clone(), tx.clone());
 
-    let bar_visible = db.get_bool_setting("floating_bar_enabled", true);
-
-    let (start_x, start_y) = unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-        let sw = GetSystemMetrics(SM_CXSCREEN).max(800) as f32;
-        let sh = GetSystemMetrics(SM_CYSCREEN).max(600) as f32;
-        ((sw - 780.0) * 0.5, sh - 120.0)
-    };
-
+    // Keep the root viewport ALWAYS visible as a 1x1 offscreen transparent host so
+    // winit/glow NEVER suspend update() when the floating bar is hidden in the tray!
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(format!("{APP_NAME} Bar"))
-            .with_position(egui::pos2(start_x.max(20.0), start_y.max(20.0)))
-            .with_inner_size(egui::vec2(780.0, 68.0))
+            .with_title(format!("{APP_NAME} Host"))
+            .with_position(egui::pos2(-32000.0, -32000.0))
+            .with_inner_size(egui::vec2(1.0, 1.0))
             .with_decorations(false)
             .with_transparent(true)
-            .with_always_on_top()
+            .with_mouse_passthrough(true)
             .with_taskbar(false)
-            .with_visible(bar_visible)
+            .with_visible(true)
             .with_resizable(false),
         ..Default::default()
     };

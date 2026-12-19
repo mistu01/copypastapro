@@ -4,7 +4,7 @@
 use crate::database::{Database, ImageMeta};
 use crate::image_helper::{encode_png, is_image_file, save_image_from_file, save_rgba_image};
 use crate::paste_helper::PasteHelper;
-use crate::state::AppEvent;
+use crate::state::{emit, AppEvent};
 use crate::totp;
 use crossbeam_channel::Sender;
 use image::{DynamicImage, RgbaImage};
@@ -382,7 +382,7 @@ pub fn start_clipboard_monitor(
                 if let Some(meta) = save_image_from_file(Path::new(&img_file)) {
                     last_img_hash = meta.hash.clone();
                     db.add_image_item(&meta);
-                    let _ = tx.send(AppEvent::ClipboardUpdated);
+                    emit(&tx, AppEvent::ClipboardUpdated);
                 }
                 continue;
             }
@@ -404,7 +404,7 @@ pub fn start_clipboard_monitor(
                     last_img_hash = meta.hash.clone();
                     last_img_time = Instant::now();
                     db.add_image_item(&meta);
-                    let _ = tx.send(AppEvent::ClipboardUpdated);
+                    emit(&tx, AppEvent::ClipboardUpdated);
                 }
                 continue;
             }
@@ -431,13 +431,16 @@ pub fn start_clipboard_monitor(
                     if let Ok(code) =
                         totp::generate_code(&detected.secret, detected.digits, detected.period)
                     {
-                        let _ = tx.send(AppEvent::Toast(format!(
-                            "2FA Key Auto-Detected! Code: {} ({}s)",
-                            code.formatted_code, code.time_remaining
-                        )));
+                        emit(
+                            &tx,
+                            AppEvent::Toast(format!(
+                                "2FA Key Auto-Detected! Code: {} ({}s)",
+                                code.formatted_code, code.time_remaining
+                            )),
+                        );
                     }
                 }
-                let _ = tx.send(AppEvent::ClipboardUpdated);
+                emit(&tx, AppEvent::ClipboardUpdated);
             }
         }
     });
