@@ -500,8 +500,8 @@ impl Database {
             let query = format!("%{trimmed}%");
             let mut stmt = match conn.prepare(
                 "SELECT * FROM clipboard_items
-                 WHERE content LIKE ?1
-                 ORDER BY is_pinned DESC, pin_slot ASC, last_used_at DESC, id DESC
+                 WHERE is_pinned = 0 AND content LIKE ?1
+                 ORDER BY last_used_at DESC, id DESC
                  LIMIT ?2",
             ) {
                 Ok(s) => s,
@@ -513,7 +513,8 @@ impl Database {
         } else {
             let mut stmt = match conn.prepare(
                 "SELECT * FROM clipboard_items
-                 ORDER BY is_pinned DESC, pin_slot ASC, last_used_at DESC, id DESC
+                 WHERE is_pinned = 0
+                 ORDER BY last_used_at DESC, id DESC
                  LIMIT ?1",
             ) {
                 Ok(s) => s,
@@ -920,8 +921,11 @@ mod tests {
         let (ok, _) = db.pin_item(a);
         assert!(ok);
         let hist = db.get_history("", None);
-        assert_eq!(hist[0].id, a);
-        assert_eq!(hist[1].id, b);
-        assert_eq!(hist[1].content_type, "url");
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].id, b);
+        assert_eq!(hist[0].content_type, "url");
+        let pinned = db.get_pinned_items();
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].id, a);
     }
 }
