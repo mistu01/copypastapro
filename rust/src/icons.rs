@@ -97,7 +97,6 @@ pub fn grip_widget(ui: &mut Ui, w: f32, h: f32, color: Color32) -> Response {
         draw_grip(p, rect.shrink(2.0), color);
     }
     resp.on_hover_cursor(egui::CursorIcon::Grab)
-        .on_hover_text("Drag to move")
 }
 
 /// Clipboard icon.
@@ -291,6 +290,24 @@ pub fn draw_search(p: &egui::Painter, r: Rect, color: Color32) {
     let h_start = pos2(c.x + rad * 0.72, c.y + rad * 0.72);
     let h_end: Pos2 = pos2(r.max.x - 1.0, r.max.y - 1.0);
     p.line_segment([h_start, h_end], s);
+}
+
+/// Left chevron `<` (collapse pill bar).
+pub fn draw_chevron_left(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(2.2_f32, color);
+    let mid_x = r.min.x + r.width() * 0.30;
+    let right_x = r.max.x - r.width() * 0.25;
+    p.line_segment([pos2(right_x, r.min.y + 1.0), pos2(mid_x, r.center().y)], s);
+    p.line_segment([pos2(mid_x, r.center().y), pos2(right_x, r.max.y - 1.0)], s);
+}
+
+/// Right chevron `>` (expand pill bar).
+pub fn draw_chevron_right(p: &egui::Painter, r: Rect, color: Color32) {
+    let s = Stroke::new(2.2_f32, color);
+    let left_x = r.min.x + r.width() * 0.25;
+    let mid_x = r.max.x - r.width() * 0.30;
+    p.line_segment([pos2(left_x, r.min.y + 1.0), pos2(mid_x, r.center().y)], s);
+    p.line_segment([pos2(mid_x, r.center().y), pos2(left_x, r.max.y - 1.0)], s);
 }
 
 /// Inline non-interactive icon widget.
