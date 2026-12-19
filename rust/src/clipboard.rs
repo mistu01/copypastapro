@@ -432,7 +432,7 @@ pub fn start_clipboard_monitor(
                         totp::generate_code(&detected.secret, detected.digits, detected.period)
                     {
                         let _ = tx.send(AppEvent::Toast(format!(
-                            "🔑 2FA Key Auto-Detected! Code: {} ({}s)",
+                            "2FA Key Auto-Detected! Code: {} ({}s)",
                             code.formatted_code, code.time_remaining
                         )));
                     }

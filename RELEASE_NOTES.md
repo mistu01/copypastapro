@@ -1,5 +1,4 @@
-### What's Changed in v2.0.0
-- **Native Rust + egui Rewrite**: Rebuilt Mistus Copy Pasta in pure native Rust with `egui`/`eframe` for instant startup, dramatically lower RAM usage, and a compact ~8.2 MB standalone binary (no Python/Qt/WebView2 runtime required).
-- **100% Data Compatible**: Seamlessly reads your existing `%APPDATA%\CopyPasta\copypasta.db` clipboard history, pinned slots, settings, and DPAPI-encrypted 2FA accounts.
-- **Full Core Features**: Global `Win+V` / `Ctrl+Shift+V` / `PrintScreen` / quick-copy `C` hooks, floating pill bar, detailed manager (`History`, `Pinned`, `2FA`, `Settings`), screenshot annotation overlay, multi-format image clipboard (`CF_DIB`, `PNG`, `CF_HDROP`), and system tray integration.
-- **CI/CD**: Switched GitHub Actions build and auto-release pipeline to Rust (`cargo test` + `cargo build --release` + Inno Setup).
+### What's Changed in v2.0.1
+- **Vector Icons & Windows Typography**: Replaced all emoji characters (which rendered as missing-glyph boxes in `egui`) with custom crisp Neobrutalist vector icons drawn with `egui::Painter` and loaded native `Segoe UI` font on Windows.
+- **Fixed UI Clipping & Auto-Sizing**: Floating pill bar now auto-resizes to fit all chips, borders, and drop shadows without clipping, and spawns centered near the bottom of the screen. Detailed window cards and segmented tab bar now fit cleanly without overflow.
+- **Fixed Window Dragging**: Added a visible yellow 6-dot drag grip on both the floating pill bar and detailed flyout header (plus draggable title bar & spacer in the detailed window) using non-overlapping `StartDrag` handling.

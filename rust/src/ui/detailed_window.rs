@@ -3,11 +3,12 @@
 use crate::clipboard;
 use crate::database::{ClipboardItem, Database, TotpAccount};
 use crate::hotkey;
+use crate::icons;
 use crate::image_helper::{dynamic_to_color_image, format_file_size};
 use crate::paste_helper::PasteHelper;
 use crate::theme::{
     badge, content_type_color, ACCENT_CORAL, ACCENT_CYAN, ACCENT_MINT, ACCENT_YELLOW, BG_ROOT,
-    BG_SURFACE, BG_SURFACE_HOVER, BG_TAB_BAR, BORDER_BLACK, TEXT_MUTED, TEXT_PRIMARY,
+    BG_SURFACE, BG_TAB_BAR, BORDER_BLACK, TEXT_MUTED, TEXT_PRIMARY,
 };
 use crate::totp;
 use crate::version::{APP_NAME, APP_VERSION};
@@ -74,52 +75,79 @@ impl DetailedWindow {
 
         egui::Frame::NONE
             .fill(BG_ROOT)
-            .stroke(Stroke::new(2.5, BORDER_BLACK))
+            .stroke(Stroke::new(2.5_f32, BORDER_BLACK))
             .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin::same(12))
+            .shadow(egui::Shadow {
+                offset: [4, 4],
+                blur: 0,
+                spread: 0,
+                color: BORDER_BLACK,
+            })
             .show(ui, |ui| {
-                // Header
+                // Header bar (grip, title, and empty spacer are draggable with zero button overlap)
                 ui.horizontal(|ui| {
-                    let drag = ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("📋 {APP_NAME}"))
-                                .color(ACCENT_YELLOW)
-                                .strong()
-                                .size(15.0),
-                        )
-                        .sense(egui::Sense::drag()),
-                    );
-                    if drag.drag_started() {
+                    let grip = icons::grip_widget(ui, 20.0, 26.0, ACCENT_YELLOW);
+                    if grip.drag_started_by(egui::PointerButton::Primary) {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
-                    badge(ui, &format!("v{APP_VERSION}"), ACCENT_MINT, egui::Color32::BLACK);
+                    icons::inline_icon(ui, 18.0, |p, r| {
+                        icons::draw_clipboard(p, r, ACCENT_YELLOW);
+                    });
+                    let title = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(APP_NAME)
+                                    .color(ACCENT_YELLOW)
+                                    .strong()
+                                    .size(15.0),
+                            )
+                            .sense(egui::Sense::drag()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::Grab);
+                    if title.drag_started_by(egui::PointerButton::Primary) {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    badge(
+                        ui,
+                        &format!("v{APP_VERSION}"),
+                        ACCENT_MINT,
+                        egui::Color32::BLACK,
+                    );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("×").strong().size(14.0))
-                                    .fill(ACCENT_CORAL)
-                                    .stroke(Stroke::new(2.0, BORDER_BLACK))
-                                    .corner_radius(CornerRadius::same(6)),
-                            )
-                            .on_hover_text("Close (Esc)")
-                            .clicked()
+                        if icons::icon_button(
+                            ui,
+                            28.0,
+                            ACCENT_CORAL,
+                            BORDER_BLACK,
+                            "Close (Esc)",
+                            |p, r| icons::draw_close(p, r, egui::Color32::WHITE),
+                        )
+                        .clicked()
                         {
                             action = DetailedAction::Hide;
                         }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("📸").color(egui::Color32::BLACK).size(12.5),
-                                )
-                                .fill(ACCENT_CYAN)
-                                .stroke(Stroke::new(2.0, BORDER_BLACK))
-                                .corner_radius(CornerRadius::same(6)),
-                            )
-                            .on_hover_text("Take Screenshot (PrtScn)")
-                            .clicked()
+                        if icons::icon_button(
+                            ui,
+                            28.0,
+                            ACCENT_CYAN,
+                            BORDER_BLACK,
+                            "Take Screenshot (PrtScn)",
+                            |p, r| icons::draw_camera(p, r, egui::Color32::BLACK),
+                        )
+                        .clicked()
                         {
                             action = DetailedAction::Screenshot;
+                        }
+                        let spacer_w = ui.available_width().max(0.0);
+                        if spacer_w > 4.0 {
+                            let spacer = ui
+                                .allocate_response(egui::vec2(spacer_w, 26.0), egui::Sense::drag())
+                                .on_hover_cursor(egui::CursorIcon::Grab);
+                            if spacer.drag_started_by(egui::PointerButton::Primary) {
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                            }
                         }
                     });
                 });
@@ -128,33 +156,46 @@ impl DetailedWindow {
 
                 // Search bar (for History/Pinned)
                 if matches!(self.active_tab, DetailedTab::History | DetailedTab::Pinned) {
-                    let prev = self.search_query.clone();
-                    let search_resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.search_query)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("🔍 Search clipboard history..."),
-                    );
-                    if search_resp.changed() && self.search_query != prev {
-                        self.items = db.get_history(&self.search_query, None);
-                    }
+                    egui::Frame::NONE
+                        .fill(BG_SURFACE)
+                        .stroke(Stroke::new(2.0_f32, BORDER_BLACK))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                icons::inline_icon(ui, 14.0, |p, r| {
+                                    icons::draw_search(p, r, TEXT_MUTED);
+                                });
+                                let prev = self.search_query.clone();
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.search_query)
+                                        .frame(false)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("Search clipboard history..."),
+                                );
+                                if resp.changed() && self.search_query != prev {
+                                    self.items = db.get_history(&self.search_query, None);
+                                }
+                            });
+                        });
                     ui.add_space(6.0);
                 }
 
-                // Segmented tab bar
+                // Segmented tab bar (equal width, never overflows)
                 egui::Frame::NONE
                     .fill(BG_TAB_BAR)
-                    .stroke(Stroke::new(2.0, BORDER_BLACK))
+                    .stroke(Stroke::new(2.0_f32, BORDER_BLACK))
                     .corner_radius(CornerRadius::same(9))
                     .inner_margin(Margin::same(4))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.columns(4, |cols| {
                             let tabs = [
                                 (DetailedTab::History, format!("History ({})", self.items.len())),
                                 (DetailedTab::Pinned, format!("Pinned ({})", self.pinned_items.len())),
                                 (DetailedTab::TwoFa, format!("2FA ({})", self.totp_accounts.len())),
                                 (DetailedTab::Settings, "Settings".to_string()),
                             ];
-                            for (tab, label) in tabs {
+                            for (i, (tab, label)) in tabs.into_iter().enumerate() {
                                 let selected = self.active_tab == tab;
                                 let btn = egui::Button::new(
                                     RichText::new(label)
@@ -164,16 +205,15 @@ impl DetailedWindow {
                                             TEXT_PRIMARY
                                         })
                                         .strong()
-                                        .size(12.0),
+                                        .size(11.5),
                                 )
-                                .fill(if selected {
-                                    ACCENT_YELLOW
-                                } else {
-                                    BG_SURFACE
-                                })
-                                .stroke(Stroke::new(1.5, BORDER_BLACK))
+                                .fill(if selected { ACCENT_YELLOW } else { BG_SURFACE })
+                                .stroke(Stroke::new(1.5_f32, BORDER_BLACK))
                                 .corner_radius(CornerRadius::same(6));
-                                if ui.add(btn).clicked() {
+                                if cols[i]
+                                    .add_sized([cols[i].available_width(), 26.0], btn)
+                                    .clicked()
+                                {
                                     self.active_tab = tab;
                                     self.refresh_all(db);
                                 }
@@ -204,7 +244,6 @@ impl DetailedWindow {
                     });
             });
 
-        // Escape hides flyout
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             action = DetailedAction::Hide;
         }
@@ -249,7 +288,7 @@ impl DetailedWindow {
                                     .size(11.0),
                             )
                             .fill(ACCENT_CORAL)
-                            .stroke(Stroke::new(1.5, BORDER_BLACK)),
+                            .stroke(Stroke::new(1.5_f32, BORDER_BLACK)),
                         )
                         .clicked()
                     {
@@ -263,6 +302,7 @@ impl DetailedWindow {
         }
 
         let mut needs_refresh = false;
+        let card_w = (ui.available_width() - 8.0).max(160.0);
 
         for item in items {
             let (bg, fg, type_label) = content_type_color(&item.content_type);
@@ -274,7 +314,7 @@ impl DetailedWindow {
 
             let resp = egui::Frame::NONE
                 .fill(BG_SURFACE)
-                .stroke(Stroke::new(2.0, card_border))
+                .stroke(Stroke::new(2.0_f32, card_border))
                 .corner_radius(CornerRadius::same(9))
                 .inner_margin(Margin::symmetric(10, 8))
                 .shadow(egui::Shadow {
@@ -284,7 +324,7 @@ impl DetailedWindow {
                     color: BORDER_BLACK,
                 })
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    ui.set_width(card_w - 20.0);
                     ui.horizontal(|ui| {
                         badge(ui, type_label, bg, fg);
                         if item.is_pinned {
@@ -300,45 +340,54 @@ impl DetailedWindow {
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .small_button(RichText::new("🗑").color(ACCENT_CORAL))
-                                .on_hover_text("Delete")
-                                .clicked()
+                            if icons::small_icon_button(ui, 22.0, "Delete", |p, r| {
+                                icons::draw_trash(p, r, ACCENT_CORAL);
+                            })
+                            .clicked()
                             {
                                 db.delete_item(item.id);
                                 needs_refresh = true;
                             }
-                            if ui
-                                .small_button(
-                                    RichText::new(if item.is_pill_pinned { "●" } else { "○" })
-                                        .color(ACCENT_MINT),
-                                )
-                                .on_hover_text(if item.is_pill_pinned {
+                            if icons::small_icon_button(
+                                ui,
+                                22.0,
+                                if item.is_pill_pinned {
                                     "Unpin from Floating Pill Bar"
                                 } else {
                                     "Pin to Floating Pill Bar"
-                                })
-                                .clicked()
+                                },
+                                |p, r| icons::draw_pill_pin(p, r, ACCENT_MINT, item.is_pill_pinned),
+                            )
+                            .clicked()
                             {
                                 if item.is_pill_pinned {
                                     db.unpin_pill_item(item.id);
-                                    *action = DetailedAction::Toast("Unpinned from pill bar".into());
+                                    *action =
+                                        DetailedAction::Toast("Unpinned from pill bar".into());
                                 } else {
                                     let (_, msg) = db.pin_pill_item(item.id, 5);
                                     *action = DetailedAction::Toast(msg);
                                 }
                                 needs_refresh = true;
                             }
-                            if ui
-                                .small_button(
-                                    RichText::new("📌").color(if item.is_pinned {
-                                        ACCENT_YELLOW
-                                    } else {
-                                        TEXT_MUTED
-                                    }),
-                                )
-                                .on_hover_text(if item.is_pinned { "Unpin" } else { "Pin" })
-                                .clicked()
+                            if icons::small_icon_button(
+                                ui,
+                                22.0,
+                                if item.is_pinned { "Unpin" } else { "Pin" },
+                                |p, r| {
+                                    icons::draw_pin(
+                                        p,
+                                        r,
+                                        if item.is_pinned {
+                                            ACCENT_YELLOW
+                                        } else {
+                                            TEXT_MUTED
+                                        },
+                                        item.is_pinned,
+                                    );
+                                },
+                            )
+                            .clicked()
                             {
                                 if item.is_pinned {
                                     db.unpin_item(item.id);
@@ -388,7 +437,7 @@ impl DetailedWindow {
                             }
                             ui.label(
                                 RichText::new(format!(
-                                    "{} × {}  •  {}  •  {}",
+                                    "{} x {}  |  {}  |  {}",
                                     meta.width,
                                     meta.height,
                                     meta.format,
@@ -407,13 +456,18 @@ impl DetailedWindow {
                             .take(3)
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let display = if preview.chars().count() > 180 {
-                            let s: String = preview.chars().take(180).collect();
+                        let display = if preview.chars().count() > 160 {
+                            let s: String = preview.chars().take(160).collect();
                             format!("{s}…")
                         } else {
                             preview
                         };
-                        ui.label(RichText::new(display).color(TEXT_PRIMARY).size(12.5));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(display).color(TEXT_PRIMARY).size(12.5),
+                            )
+                            .wrap(),
+                        );
                     }
                 });
 
@@ -426,10 +480,9 @@ impl DetailedWindow {
                 ui.painter().rect_stroke(
                     resp.response.rect,
                     CornerRadius::same(9),
-                    Stroke::new(2.0, ACCENT_CYAN),
+                    Stroke::new(2.0_f32, ACCENT_CYAN),
                     egui::StrokeKind::Inside,
                 );
-                let _ = BG_SURFACE_HOVER;
             }
             if card_click.clicked() {
                 if item.content_type == "image" {
@@ -476,6 +529,7 @@ impl DetailedWindow {
             .request_repaint_after(std::time::Duration::from_millis(500));
 
         ui.horizontal(|ui| {
+            icons::inline_icon(ui, 15.0, |p, r| icons::draw_key(p, r, ACCENT_MINT));
             ui.label(
                 RichText::new("2FA Authenticator Vault")
                     .color(ACCENT_MINT)
@@ -492,7 +546,7 @@ impl DetailedWindow {
                                 .size(11.5),
                         )
                         .fill(ACCENT_MINT)
-                        .stroke(Stroke::new(2.0, BORDER_BLACK)),
+                        .stroke(Stroke::new(2.0_f32, BORDER_BLACK)),
                     )
                     .clicked()
                 {
@@ -503,26 +557,32 @@ impl DetailedWindow {
 
         ui.add_space(6.0);
 
-        // Auto-detected live key banner
         if let Some(active) = db.get_active_totp() {
             if let Ok(code) = totp::generate_code(&active.secret, active.digits, active.period) {
                 egui::Frame::NONE
                     .fill(BG_SURFACE)
-                    .stroke(Stroke::new(2.0, ACCENT_MINT))
+                    .stroke(Stroke::new(2.0_f32, ACCENT_MINT))
                     .corner_radius(CornerRadius::same(9))
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             badge(ui, "LIVE", ACCENT_MINT, egui::Color32::BLACK);
                             ui.label(
-                                RichText::new(format!("{} — {}", active.issuer, active.account_name))
-                                    .color(TEXT_PRIMARY)
-                                    .strong(),
+                                RichText::new(format!(
+                                    "{} - {}",
+                                    active.issuer, active.account_name
+                                ))
+                                .color(TEXT_PRIMARY)
+                                .strong(),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button("Dismiss").clicked() {
+                                    if icons::small_icon_button(ui, 20.0, "Dismiss", |p, r| {
+                                        icons::draw_close(p, r, TEXT_MUTED);
+                                    })
+                                    .clicked()
+                                    {
                                         db.clear_active_totp();
                                         *action = DetailedAction::RefreshBar;
                                     }
@@ -537,7 +597,7 @@ impl DetailedWindow {
                                                 .strong(),
                                             )
                                             .fill(ACCENT_MINT)
-                                            .stroke(Stroke::new(1.5, BORDER_BLACK)),
+                                            .stroke(Stroke::new(1.5_f32, BORDER_BLACK)),
                                         )
                                         .clicked()
                                     {
@@ -563,18 +623,21 @@ impl DetailedWindow {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("No saved 2FA accounts yet. Copy a Base32 key or click + Add Account.")
-                        .color(TEXT_MUTED),
+                    RichText::new(
+                        "No saved 2FA accounts yet. Copy a Base32 key or click + Add Account.",
+                    )
+                    .color(TEXT_MUTED),
                 );
             });
             return;
         }
 
+        let card_w = (ui.available_width() - 8.0).max(160.0);
         for acc in accounts {
             let code_res = totp::generate_code(&acc.secret, acc.digits, acc.period);
             egui::Frame::NONE
                 .fill(BG_SURFACE)
-                .stroke(Stroke::new(2.0, BORDER_BLACK))
+                .stroke(Stroke::new(2.0_f32, BORDER_BLACK))
                 .corner_radius(CornerRadius::same(9))
                 .inner_margin(Margin::symmetric(10, 8))
                 .shadow(egui::Shadow {
@@ -584,10 +647,20 @@ impl DetailedWindow {
                     color: BORDER_BLACK,
                 })
                 .show(ui, |ui| {
+                    ui.set_width(card_w - 20.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(&acc.issuer).color(TEXT_PRIMARY).strong().size(13.0));
-                            ui.label(RichText::new(&acc.account_name).color(TEXT_MUTED).size(11.0));
+                            ui.label(
+                                RichText::new(&acc.issuer)
+                                    .color(TEXT_PRIMARY)
+                                    .strong()
+                                    .size(13.0),
+                            );
+                            ui.label(
+                                RichText::new(&acc.account_name)
+                                    .color(TEXT_MUTED)
+                                    .size(11.0),
+                            );
                             ui.label(
                                 RichText::new(totp::mask_secret(&acc.secret))
                                     .color(TEXT_MUTED)
@@ -597,9 +670,10 @@ impl DetailedWindow {
                         });
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .small_button(RichText::new("🗑").color(ACCENT_CORAL))
-                                .clicked()
+                            if icons::small_icon_button(ui, 22.0, "Delete", |p, r| {
+                                icons::draw_trash(p, r, ACCENT_CORAL);
+                            })
+                            .clicked()
                             {
                                 db.delete_totp_account(acc.id);
                                 self.refresh_all(db);
@@ -622,7 +696,7 @@ impl DetailedWindow {
                                         } else {
                                             ACCENT_YELLOW
                                         })
-                                        .stroke(Stroke::new(2.0, BORDER_BLACK)),
+                                        .stroke(Stroke::new(2.0_f32, BORDER_BLACK)),
                                     )
                                     .clicked()
                                 {
@@ -706,7 +780,11 @@ impl DetailedWindow {
         }
 
         ui.add_space(10.0);
-        ui.label(RichText::new("Behavior & Floating Bar").color(ACCENT_CYAN).strong());
+        ui.label(
+            RichText::new("Behavior & Floating Bar")
+                .color(ACCENT_CYAN)
+                .strong(),
+        );
         if ui
             .checkbox(&mut auto_paste, "Auto-paste into previous window on click")
             .changed()

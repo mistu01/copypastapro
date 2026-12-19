@@ -6,6 +6,7 @@
 mod clipboard;
 mod database;
 mod hotkey;
+mod icons;
 mod image_helper;
 mod paste_helper;
 mod security;
@@ -179,7 +180,11 @@ impl eframe::App for CopyPastaApp {
         // 1. Root viewport: Compact Floating Pill Bar
         if self.floating_bar.visible {
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
+                .frame(
+                    egui::Frame::NONE
+                        .fill(egui::Color32::TRANSPARENT)
+                        .inner_margin(egui::Margin::same(4)),
+                )
                 .show(ctx, |ui| {
                     match self.floating_bar.render(ui, &self.db, &self.paste_helper) {
                         FloatingBarAction::Expand => {
@@ -230,7 +235,11 @@ impl eframe::App for CopyPastaApp {
                     return;
                 }
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(egui::Color32::TRANSPARENT)
+                            .inner_margin(egui::Margin::same(4)),
+                    )
                     .show(ctx, |ui| {
                         match self
                             .detailed_window
@@ -320,10 +329,18 @@ fn main() -> eframe::Result<()> {
 
     let bar_visible = db.get_bool_setting("floating_bar_enabled", true);
 
+    let (start_x, start_y) = unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(800) as f32;
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(600) as f32;
+        ((sw - 780.0) * 0.5, sh - 120.0)
+    };
+
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("{APP_NAME} Bar"))
-            .with_inner_size(egui::vec2(760.0, 52.0))
+            .with_position(egui::pos2(start_x.max(20.0), start_y.max(20.0)))
+            .with_inner_size(egui::vec2(780.0, 68.0))
             .with_decorations(false)
             .with_transparent(true)
             .with_always_on_top()

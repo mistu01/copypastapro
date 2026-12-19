@@ -393,7 +393,7 @@ impl ScreenshotOverlay {
                                                             );
                                                             db.add_image_item(&meta);
                                                             action = ScreenshotAction::Completed(
-                                                                "📸 Screenshot copied to clipboard & history!".into(),
+                                                                "Screenshot copied to clipboard & history!".into(),
                                                             );
                                                         }
                                                     }
@@ -422,7 +422,7 @@ impl ScreenshotOverlay {
                                                                 }
                                                                 action = ScreenshotAction::Completed(
                                                                     format!(
-                                                                        "💾 Saved: {}",
+                                                                        "Saved: {}",
                                                                         path.file_name()
                                                                             .map(|f| f.to_string_lossy().into_owned())
                                                                             .unwrap_or_default()

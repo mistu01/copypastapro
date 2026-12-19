@@ -52,7 +52,9 @@ impl ToastState {
                     })
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("●").color(ACCENT_YELLOW).strong());
+                            crate::icons::inline_icon(ui, 10.0, |p, r| {
+                                p.circle_filled(r.center(), r.width() * 0.42, ACCENT_YELLOW);
+                            });
                             ui.label(RichText::new(msg).color(TEXT_PRIMARY).strong().size(12.5));
                         });
                     });

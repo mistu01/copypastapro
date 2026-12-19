@@ -1,14 +1,16 @@
-//! Compact edge-docked Neobrutalist floating pill bar.
+//! Compact edge-docked Neobrutalist floating pill bar with auto-sizing,
+//! crisp vector icons, and reliable window dragging.
 
 use crate::clipboard;
 use crate::database::{ClipboardItem, Database};
+use crate::icons;
 use crate::paste_helper::PasteHelper;
 use crate::theme::{
     content_type_color, ACCENT_CORAL, ACCENT_CYAN, ACCENT_MINT, ACCENT_YELLOW, BG_ROOT,
     BG_SURFACE, BORDER_BLACK, TEXT_MUTED, TEXT_PRIMARY,
 };
 use crate::totp;
-use egui::{CornerRadius, Margin, RichText, Stroke};
+use egui::{vec2, CornerRadius, Margin, RichText, Stroke};
 
 pub enum FloatingBarAction {
     None,
@@ -22,6 +24,7 @@ pub enum FloatingBarAction {
 pub struct FloatingBar {
     pub visible: bool,
     items: Vec<ClipboardItem>,
+    last_sent_size: egui::Vec2,
 }
 
 impl FloatingBar {
@@ -29,7 +32,11 @@ impl FloatingBar {
         let visible = db.get_bool_setting("floating_bar_enabled", true);
         let limit = db.get_i64_setting("floating_bar_entry_count", 5);
         let items = db.get_floating_bar_items(limit);
-        Self { visible, items }
+        Self {
+            visible,
+            items,
+            last_sent_size: vec2(0.0, 0.0),
+        }
     }
 
     pub fn refresh(&mut self, db: &Database) {
@@ -45,11 +52,12 @@ impl FloatingBar {
     ) -> FloatingBarAction {
         let mut action = FloatingBarAction::None;
 
-        egui::Frame::NONE
+        // Leave outer space for the 4px drop shadow + 2.5px border so nothing ever clips.
+        let inner = egui::Frame::NONE
             .fill(BG_ROOT)
-            .stroke(Stroke::new(2.5, BORDER_BLACK))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::symmetric(10, 6))
+            .stroke(Stroke::new(2.5_f32, BORDER_BLACK))
+            .corner_radius(CornerRadius::same(13))
+            .inner_margin(Margin::symmetric(10, 7))
             .shadow(egui::Shadow {
                 offset: [4, 4],
                 blur: 0,
@@ -57,17 +65,13 @@ impl FloatingBar {
                 color: BORDER_BLACK,
             })
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.set_height(32.0);
+                ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
-                    // Drag handle + brand dot
-                    let drag_resp = ui.add(
-                        egui::Label::new(
-                            RichText::new("⋮⋮").color(ACCENT_YELLOW).strong().size(14.0),
-                        )
-                        .sense(egui::Sense::drag()),
-                    );
-                    if drag_resp.drag_started() {
+                    // Visible 6-dot drag grip
+                    let grip = icons::grip_widget(ui, 22.0, 28.0, ACCENT_YELLOW);
+                    if grip.drag_started_by(egui::PointerButton::Primary) {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
 
@@ -78,45 +82,41 @@ impl FloatingBar {
                         {
                             let chip_resp = egui::Frame::NONE
                                 .fill(ACCENT_MINT)
-                                .stroke(Stroke::new(2.0, BORDER_BLACK))
+                                .stroke(Stroke::new(2.0_f32, BORDER_BLACK))
                                 .corner_radius(CornerRadius::same(7))
                                 .inner_margin(Margin::symmetric(7, 3))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
+                                        icons::inline_icon(ui, 13.0, |p, r| {
+                                            icons::draw_key(p, r, egui::Color32::BLACK);
+                                        });
                                         ui.label(
                                             RichText::new(format!(
-                                                "🔑 {} ({}s)",
+                                                "{} ({}s)",
                                                 code.formatted_code, code.time_remaining
                                             ))
                                             .color(egui::Color32::BLACK)
                                             .strong()
                                             .size(11.5),
                                         );
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new("×")
-                                                        .color(egui::Color32::BLACK)
-                                                        .strong()
-                                                        .size(11.0),
-                                                )
-                                                .frame(false),
-                                            )
-                                            .on_hover_text("Dismiss live 2FA code")
-                                            .clicked()
-                                        {
+                                        let close_r =
+                                            icons::small_icon_button(ui, 15.0, "Dismiss live 2FA", |p, r| {
+                                                icons::draw_close(p, r, egui::Color32::BLACK);
+                                            });
+                                        if close_r.clicked() {
                                             db.clear_active_totp();
                                             action = FloatingBarAction::ClearedTotp;
                                         }
                                     });
                                 });
-                            if ui
-                                .interact(
-                                    chip_resp.response.rect,
-                                    egui::Id::new("pill_live_totp"),
-                                    egui::Sense::click(),
-                                )
+
+                            let click = ui.interact(
+                                chip_resp.response.rect,
+                                egui::Id::new("pill_live_totp"),
+                                egui::Sense::click(),
+                            );
+                            if click
                                 .on_hover_text("Click to copy & paste 2FA code")
                                 .clicked()
                             {
@@ -137,13 +137,13 @@ impl FloatingBar {
                     // Clipboard item chips
                     let items_snapshot = self.items.clone();
                     for item in items_snapshot {
-                        let (badge_bg, _badge_fg, type_tag) =
-                            content_type_color(&item.content_type);
-                        let label = if item.content_type == "image" {
+                        let (_, _, type_tag) = content_type_color(&item.content_type);
+                        let is_image = item.content_type == "image";
+                        let label = if is_image {
                             if let Some(meta) = item.image_meta() {
-                                format!("🖼 {}×{}", meta.width, meta.height)
+                                format!("{}x{}", meta.width, meta.height)
                             } else {
-                                "🖼 Image".to_string()
+                                "Image".to_string()
                             }
                         } else {
                             let one_line = item
@@ -151,7 +151,7 @@ impl FloatingBar {
                                 .replace(['\r', '\n', '\t'], " ")
                                 .trim()
                                 .to_string();
-                            truncate_chars(&one_line, 18)
+                            truncate_chars(&one_line, 16)
                         };
 
                         let border = if item.is_pill_pinned {
@@ -160,30 +160,54 @@ impl FloatingBar {
                             BORDER_BLACK
                         };
 
-                        let btn_text = if item.is_pill_pinned {
-                            format!("📌 {label}")
-                        } else {
-                            label
-                        };
+                        let chip_out = egui::Frame::NONE
+                            .fill(BG_SURFACE)
+                            .stroke(Stroke::new(2.0_f32, border))
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if item.is_pill_pinned {
+                                        icons::inline_icon(ui, 12.0, |p, r| {
+                                            icons::draw_pin(p, r, ACCENT_YELLOW, true);
+                                        });
+                                    }
+                                    if is_image {
+                                        icons::inline_icon(ui, 13.0, |p, r| {
+                                            icons::draw_image(p, r, ACCENT_CORAL);
+                                        });
+                                    }
+                                    ui.label(
+                                        RichText::new(&label)
+                                            .color(TEXT_PRIMARY)
+                                            .strong()
+                                            .size(11.5),
+                                    );
+                                });
+                            });
 
-                        let btn = egui::Button::new(
-                            RichText::new(btn_text)
-                                .color(TEXT_PRIMARY)
-                                .strong()
-                                .size(11.5),
-                        )
-                        .fill(BG_SURFACE)
-                        .stroke(Stroke::new(2.0, border))
-                        .corner_radius(CornerRadius::same(7));
-
-                        let resp = ui
-                            .add(btn)
+                        let chip_resp = ui
+                            .interact(
+                                chip_out.response.rect,
+                                egui::Id::new(("pill_chip", item.id)),
+                                egui::Sense::click(),
+                            )
                             .on_hover_text(format!("[{type_tag}] Click to paste"));
-                        if resp.clicked() {
-                            if item.content_type == "image" {
+
+                        if chip_resp.hovered() {
+                            ui.painter().rect_stroke(
+                                chip_out.response.rect,
+                                CornerRadius::same(7),
+                                Stroke::new(2.0_f32, ACCENT_CYAN),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+
+                        if chip_resp.clicked() {
+                            if is_image {
                                 if let Some(meta) = item.image_meta() {
-                                    let ok = clipboard::copy_history_image(&meta, paste_helper);
-                                    if ok {
+                                    if clipboard::copy_history_image(&meta, paste_helper) {
                                         db.touch_item(item.id);
                                         if db.get_bool_setting("auto_paste_on_select", true) {
                                             paste_helper.restore_focus_and_paste(None);
@@ -205,7 +229,6 @@ impl FloatingBar {
                                 ));
                             }
                         }
-                        let _ = badge_bg;
                     }
 
                     if self.items.is_empty() {
@@ -216,57 +239,65 @@ impl FloatingBar {
                         );
                     }
 
-                    ui.separator();
+                    // Thin vertical divider
+                    let (div_r, _) = ui.allocate_exact_size(vec2(2.0, 22.0), egui::Sense::hover());
+                    ui.painter().rect_filled(div_r, CornerRadius::same(1), BORDER_BLACK);
 
                     // Screenshot button
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("📸").color(egui::Color32::BLACK).size(12.0),
-                            )
-                            .fill(ACCENT_CYAN)
-                            .stroke(Stroke::new(2.0, BORDER_BLACK))
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_text("Take Screenshot (PrtScn)")
-                        .clicked()
+                    if icons::icon_button(
+                        ui,
+                        28.0,
+                        ACCENT_CYAN,
+                        BORDER_BLACK,
+                        "Take Screenshot (PrtScn)",
+                        |p, r| icons::draw_camera(p, r, egui::Color32::BLACK),
+                    )
+                    .clicked()
                     {
                         action = FloatingBarAction::Screenshot;
                     }
 
                     // Expand button
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("⊞").color(egui::Color32::BLACK).strong().size(12.5),
-                            )
-                            .fill(ACCENT_YELLOW)
-                            .stroke(Stroke::new(2.0, BORDER_BLACK))
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_text("Open Clipboard Manager (Win+V)")
-                        .clicked()
+                    if icons::icon_button(
+                        ui,
+                        28.0,
+                        ACCENT_YELLOW,
+                        BORDER_BLACK,
+                        "Open Clipboard Manager (Win+V)",
+                        |p, r| icons::draw_grid(p, r, egui::Color32::BLACK),
+                    )
+                    .clicked()
                     {
                         action = FloatingBarAction::Expand;
                     }
 
                     // Minimize to tray button
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("—").color(TEXT_PRIMARY).strong().size(12.0),
-                            )
-                            .fill(BG_SURFACE)
-                            .stroke(Stroke::new(2.0, ACCENT_CORAL))
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_text("Minimize to System Tray")
-                        .clicked()
+                    if icons::icon_button(
+                        ui,
+                        28.0,
+                        BG_SURFACE,
+                        ACCENT_CORAL,
+                        "Minimize to System Tray",
+                        |p, r| icons::draw_minus(p, r, TEXT_PRIMARY),
+                    )
+                    .clicked()
                     {
                         action = FloatingBarAction::MinimizeToTray;
                     }
                 });
             });
+
+        // Auto-fit viewport to exact rendered bar size + shadow margin so nothing clips!
+        let desired_w = (inner.response.rect.width() + 14.0).clamp(260.0, 1280.0).ceil();
+        let desired_h = (inner.response.rect.height() + 14.0).clamp(58.0, 80.0).ceil();
+        let desired = vec2(desired_w, desired_h);
+        if (desired.x - self.last_sent_size.x).abs() > 2.0
+            || (desired.y - self.last_sent_size.y).abs() > 2.0
+        {
+            self.last_sent_size = desired;
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(desired));
+        }
 
         action
     }
