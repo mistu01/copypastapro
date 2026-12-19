@@ -30,6 +30,31 @@ pub enum Tool {
     Highlighter,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RectFillMode {
+    None,
+    Semi,
+    Solid,
+}
+
+impl RectFillMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::None => Self::Semi,
+            Self::Semi => Self::Solid,
+            Self::Solid => Self::None,
+        }
+    }
+
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Semi => 1,
+            Self::Solid => 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Annotation {
     Stroke {
@@ -41,6 +66,7 @@ pub enum Annotation {
         rect: Rect,
         color: Color32,
         width: f32,
+        fill_color: Option<Color32>,
     },
     Arrow {
         start: Pos2,
@@ -66,6 +92,8 @@ pub struct ScreenshotOverlay {
     drag_start: Option<Pos2>,
     tool: Tool,
     color: Color32,
+    rect_fill_mode: RectFillMode,
+    rect_fill_intensity: f32,
     annotations: Vec<Annotation>,
     active_stroke: Vec<Pos2>,
     shape_start: Option<Pos2>,
@@ -83,6 +111,8 @@ impl ScreenshotOverlay {
             drag_start: None,
             tool: Tool::Select,
             color: ACCENT_CORAL,
+            rect_fill_mode: RectFillMode::None,
+            rect_fill_intensity: 0.28,
             annotations: Vec::new(),
             active_stroke: Vec::new(),
             shape_start: None,
@@ -102,6 +132,22 @@ impl ScreenshotOverlay {
             self.active_stroke.clear();
             self.shape_start = None;
             self.active = true;
+        }
+    }
+
+    fn current_rect_fill_color(&self) -> Option<Color32> {
+        match self.rect_fill_mode {
+            RectFillMode::None => None,
+            RectFillMode::Semi => {
+                let a = (self.rect_fill_intensity.clamp(0.05, 0.95) * 255.0).round() as u8;
+                Some(Color32::from_rgba_unmultiplied(
+                    self.color.r(),
+                    self.color.g(),
+                    self.color.b(),
+                    a,
+                ))
+            }
+            RectFillMode::Solid => Some(self.color),
         }
     }
 
@@ -140,6 +186,10 @@ impl ScreenshotOverlay {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 action = ScreenshotAction::Cancelled;
                 return;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::F)) {
+                self.rect_fill_mode = self.rect_fill_mode.next();
+                self.tool = Tool::Rect;
             }
 
             // Lazily upload texture to GPU
@@ -249,10 +299,14 @@ impl ScreenshotOverlay {
                                 }
                                 if let Some(start) = self.shape_start {
                                     let preview = Rect::from_two_pos(start, pos);
+                                    let fill_color = self.current_rect_fill_color();
+                                    if let Some(fc) = fill_color {
+                                        painter.rect_filled(preview, 0.0, fc);
+                                    }
                                     painter.rect_stroke(
                                         preview,
                                         0.0,
-                                        Stroke::new(3.0, self.color),
+                                        Stroke::new(3.0_f32, self.color),
                                         egui::StrokeKind::Inside,
                                     );
                                     if resp.drag_stopped() {
@@ -260,6 +314,7 @@ impl ScreenshotOverlay {
                                             rect: preview,
                                             color: self.color,
                                             width: 3.0,
+                                            fill_color,
                                         });
                                         self.shape_start = None;
                                     }
@@ -336,6 +391,60 @@ impl ScreenshotOverlay {
                                                     .clicked()
                                                     {
                                                         self.tool = t;
+                                                    }
+                                                }
+
+                                                // Dedicated Rectangle Fill Mode toggle (Outline / Semi Tint / Solid)
+                                                let fill_active = self.rect_fill_mode != RectFillMode::None;
+                                                let fill_tip = match self.rect_fill_mode {
+                                                    RectFillMode::None => "Rectangle Fill: Outline only (Click or press F)",
+                                                    RectFillMode::Semi => "Rectangle Fill: Translucent Tint (Click or press F)",
+                                                    RectFillMode::Solid => "Rectangle Fill: Solid Opaque / Mask (Click or press F)",
+                                                };
+                                                let fill_bg = if fill_active {
+                                                    ACCENT_YELLOW
+                                                } else {
+                                                    Color32::from_rgb(0x22, 0x25, 0x2E)
+                                                };
+                                                let fill_fg = if fill_active {
+                                                    self.color
+                                                } else {
+                                                    Color32::WHITE
+                                                };
+                                                if icons::icon_button(
+                                                    ui,
+                                                    30.0,
+                                                    fill_bg,
+                                                    BORDER_BLACK,
+                                                    fill_tip,
+                                                    |p, r| {
+                                                        icons::draw_rect_fill_mode(
+                                                            p,
+                                                            r,
+                                                            fill_fg,
+                                                            self.rect_fill_mode.as_u8(),
+                                                        )
+                                                    },
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.rect_fill_mode = self.rect_fill_mode.next();
+                                                    self.tool = Tool::Rect;
+                                                }
+
+                                                // Fill intensity slider when translucent tint mode is active
+                                                if self.rect_fill_mode == RectFillMode::Semi {
+                                                    let mut pct = (self.rect_fill_intensity * 100.0).round() as i32;
+                                                    if ui
+                                                        .add_sized(
+                                                            [84.0, 22.0],
+                                                            egui::Slider::new(&mut pct, 10..=95)
+                                                                .suffix("%"),
+                                                        )
+                                                        .on_hover_text("Rectangle fill opacity / intensity")
+                                                        .changed()
+                                                    {
+                                                        self.rect_fill_intensity = (pct as f32) / 100.0;
                                                     }
                                                 }
 
@@ -518,13 +627,26 @@ impl ScreenshotOverlay {
                         draw_line(&mut out, a, b, c, r);
                     }
                 }
-                Annotation::Rect { rect, color, width } => {
-                    let c = [color.r(), color.g(), color.b(), color.a()];
-                    let r = (*width * 0.5).max(1.0) as i32;
+                Annotation::Rect {
+                    rect,
+                    color,
+                    width,
+                    fill_color,
+                } => {
                     let rx0 = (rect.min.x - full_rect.min.x) * sx - x0 as f32;
                     let ry0 = (rect.min.y - full_rect.min.y) * sy - y0 as f32;
                     let rx1 = (rect.max.x - full_rect.min.x) * sx - x0 as f32;
                     let ry1 = (rect.max.y - full_rect.min.y) * sy - y0 as f32;
+                    if let Some(fc) = fill_color {
+                        draw_filled_rect(
+                            &mut out,
+                            (rx0, ry0),
+                            (rx1, ry1),
+                            [fc.r(), fc.g(), fc.b(), fc.a()],
+                        );
+                    }
+                    let c = [color.r(), color.g(), color.b(), color.a()];
+                    let r = (*width * 0.5).max(1.0) as i32;
                     draw_line(&mut out, (rx0, ry0), (rx1, ry0), c, r);
                     draw_line(&mut out, (rx1, ry0), (rx1, ry1), c, r);
                     draw_line(&mut out, (rx1, ry1), (rx0, ry1), c, r);
@@ -560,7 +682,15 @@ fn paint_annotation(painter: &egui::Painter, ann: &Annotation) {
                 painter.line_segment([pair[0], pair[1]], Stroke::new(*width, *color));
             }
         }
-        Annotation::Rect { rect, color, width } => {
+        Annotation::Rect {
+            rect,
+            color,
+            width,
+            fill_color,
+        } => {
+            if let Some(fc) = fill_color {
+                painter.rect_filled(*rect, 0.0, *fc);
+            }
             painter.rect_stroke(*rect, 0.0, Stroke::new(*width, *color), egui::StrokeKind::Inside);
         }
         Annotation::Arrow {
@@ -583,6 +713,33 @@ fn paint_arrow(painter: &egui::Painter, start: Pos2, end: Pos2, color: Color32, 
     let p2 = end - dir * head_len - perp * 6.0;
     painter.line_segment([end, p1], Stroke::new(width, color));
     painter.line_segment([end, p2], Stroke::new(width, color));
+}
+
+fn draw_filled_rect(img: &mut RgbaImage, min: (f32, f32), max: (f32, f32), color: [u8; 4]) {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let x0 = min.0.round().clamp(0.0, w as f32) as i32;
+    let y0 = min.1.round().clamp(0.0, h as f32) as i32;
+    let x1 = max.0.round().clamp(0.0, w as f32) as i32;
+    let y1 = max.1.round().clamp(0.0, h as f32) as i32;
+    let alpha = color[3] as f32 / 255.0;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let dst = img.get_pixel(px as u32, py as u32).0;
+            let blend = |s: u8, d: u8| -> u8 {
+                ((s as f32 * alpha) + (d as f32 * (1.0 - alpha))) as u8
+            };
+            img.put_pixel(
+                px as u32,
+                py as u32,
+                Rgba([
+                    blend(color[0], dst[0]),
+                    blend(color[1], dst[1]),
+                    blend(color[2], dst[2]),
+                    255,
+                ]),
+            );
+        }
+    }
 }
 
 fn draw_line(img: &mut RgbaImage, a: (f32, f32), b: (f32, f32), color: [u8; 4], radius: i32) {

@@ -1,5 +1,2 @@
-### What's Changed in v2.0.5
-- **Remember Floating Bar Position**: Persists `floating_bar_x` / `floating_bar_y` when dragging so minimizing and restoring (or restarting) always reopens the pill bar at its exact last position.
-- **Removed Trailing Black Space**: Sized the floating pill bar viewport tightly to its true inner content width instead of the stretched panel rect.
-- **Reduced Flickering**: Passed the live computed bar size into `ViewportBuilder` instead of resetting to a hardcoded width every frame, and relaxed the idle repaint interval.
-- **Vector Icons on Screenshot Toolbar**: Replaced all text labels (`Select`, `Pen`, `Hi-Lite`, `Rect`, `Arrow`, `Undo`, `Copy`, `Save`, `Cancel`) with crisp Neobrutalist vector icons and hover tooltips.
+### What's Changed in v2.0.6
+- **Restored Rectangle Fill Mode & Intensity Slider**: Added the dedicated rectangle fill toggle icon button in the screenshot toolbar (cycles `Outline` → `Translucent Tint` → `Solid Opaque / Mask`, also toggled via the **`F`** key) plus a live **fill intensity slider** (`10%–95%`, default `28%`) in translucent mode. Fill is rendered both in live preview and in copied/saved PNG output.

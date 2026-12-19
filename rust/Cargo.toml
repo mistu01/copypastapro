@@ -1,6 +1,6 @@
 [package]
 name = "mistus-copy-pasta"
-version = "2.0.5"
+version = "2.0.6"
 edition = "2021"
 authors = ["Mistus Project"]
 description = "Mistus Copy Pasta - Fast native Windows clipboard manager, screenshot suite, and 2FA TOTP authenticator."

@@ -363,6 +363,27 @@ pub fn draw_rect_tool(p: &egui::Painter, r: Rect, color: Color32) {
     );
 }
 
+/// Rectangle fill mode icon: 0 = outline, 1 = translucent tint, 2 = solid opaque.
+pub fn draw_rect_fill_mode(p: &egui::Painter, r: Rect, color: Color32, mode: u8) {
+    let inner = r.shrink(r.width() * 0.08);
+    match mode {
+        1 => {
+            let tint = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 100);
+            p.rect_filled(inner, CornerRadius::same(2), tint);
+        }
+        2 => {
+            p.rect_filled(inner, CornerRadius::same(2), color);
+        }
+        _ => {}
+    }
+    p.rect_stroke(
+        inner,
+        CornerRadius::same(2),
+        Stroke::new(2.0_f32, color),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// Arrow annotation tool icon.
 pub fn draw_arrow_tool(p: &egui::Painter, r: Rect, color: Color32) {
     let s = Stroke::new(2.0_f32, color);
