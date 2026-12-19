@@ -16,8 +16,8 @@ use windows_sys::Win32::System::Registry::{
     REG_OPTION_NON_VOLATILE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_C, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
-    VK_SNAPSHOT, VK_V,
+    keybd_event, GetAsyncKeyState, KEYEVENTF_KEYUP, VK_C, VK_CONTROL, VK_ESCAPE, VK_LWIN,
+    VK_MENU, VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_V,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
@@ -192,8 +192,10 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             let shift = SHIFT_DOWN.load(Ordering::Relaxed) || is_vk_down(VK_SHIFT);
             let alt = ALT_DOWN.load(Ordering::Relaxed) || is_vk_down(VK_MENU);
 
-            // Win + V
+            // Win + V (mask the Win key with unassigned VK 0xE8 so releasing Win never opens Start Menu!)
             if vk == VK_V && win && !ctrl && !alt && cfg.intercept_win_v.load(Ordering::Relaxed) {
+                keybd_event(0xE8, 0, 0, 0);
+                keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                 if let Some(tx) = HOOK_TX.get() {
                     emit(tx, AppEvent::ToggleDetailedWindow);
                 }

@@ -13,7 +13,7 @@ pub struct ToastState {
 impl ToastState {
     pub fn show(&mut self, msg: impl Into<String>) {
         self.message = Some(msg.into());
-        self.expires_at = Some(Instant::now() + Duration::from_millis(2400));
+        self.expires_at = Some(Instant::now() + Duration::from_millis(900));
     }
 
     pub fn is_visible(&self) -> bool {

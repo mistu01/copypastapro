@@ -4,7 +4,7 @@
 use crate::clipboard;
 use crate::database::Database;
 use crate::icons;
-use crate::image_helper::{dynamic_to_color_image, save_rgba_image};
+use crate::image_helper::save_rgba_image;
 use crate::paste_helper::PasteHelper;
 use crate::theme::{ACCENT_CORAL, ACCENT_CYAN, ACCENT_MINT, ACCENT_YELLOW, BG_ROOT, BORDER_BLACK};
 use egui::{
@@ -192,14 +192,15 @@ impl ScreenshotOverlay {
                 self.tool = Tool::Rect;
             }
 
-            // Lazily upload texture to GPU
+            // Lazily upload texture directly from RGBA buffer (zero extra clone, crisp 1:1 NEAREST)
             if self.texture.is_none() {
                 if let Some(ref rgba) = self.captured_rgba {
-                    let ci = dynamic_to_color_image(&DynamicImage::ImageRgba8(rgba.clone()));
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
                     self.texture = Some(ctx.load_texture(
                         "screenshot_bg",
                         ci,
-                        egui::TextureOptions::LINEAR,
+                        egui::TextureOptions::NEAREST,
                     ));
                 }
             }

@@ -23,7 +23,7 @@ use eframe::egui;
 use paste_helper::PasteHelper;
 use state::AppEvent;
 use std::ptr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tray::TrayController;
 use ui::detailed_window::{DetailedAction, DetailedTab, DetailedWindow};
 use ui::floating_bar::{FloatingBar, FloatingBarAction};
@@ -64,11 +64,18 @@ fn load_bar_position(db: &Database) -> egui::Pos2 {
     }
 }
 
-fn default_detailed_position() -> egui::Pos2 {
+fn load_detailed_position(db: &Database) -> egui::Pos2 {
+    let x = db.get_i64_setting("detailed_window_x", -1);
+    let y = db.get_i64_setting("detailed_window_y", -1);
     unsafe {
         let sw = GetSystemMetrics(SM_CXSCREEN).max(800) as f32;
         let sh = GetSystemMetrics(SM_CYSCREEN).max(600) as f32;
-        egui::pos2(((sw - 460.0) * 0.5).max(20.0), ((sh - 620.0) * 0.5).max(20.0))
+        if x >= 0 && y >= 0 && (x as f32) < sw - 80.0 && (y as f32) < sh - 80.0 {
+            egui::pos2(x as f32, y as f32)
+        } else {
+            // Default to the right side of the screen if no saved position exists
+            egui::pos2((sw - 470.0 - 24.0).max(20.0), ((sh - 630.0) * 0.5).max(20.0))
+        }
     }
 }
 
@@ -86,7 +93,9 @@ struct CopyPastaApp {
     toast: ToastState,
     should_exit: bool,
     bar_pos: egui::Pos2,
+    bar_pos_dirty_at: Option<Instant>,
     detailed_pos: egui::Pos2,
+    detailed_pos_dirty_at: Option<Instant>,
     focus_detailed_next: bool,
 }
 
@@ -106,6 +115,7 @@ impl CopyPastaApp {
         let detailed_window = DetailedWindow::new(&db);
 
         let bar_pos = load_bar_position(&db);
+        let detailed_pos = load_detailed_position(&db);
         Self {
             db,
             paste_helper,
@@ -120,8 +130,36 @@ impl CopyPastaApp {
             toast: ToastState::default(),
             should_exit: false,
             bar_pos,
-            detailed_pos: default_detailed_position(),
+            bar_pos_dirty_at: None,
+            detailed_pos,
+            detailed_pos_dirty_at: None,
             focus_detailed_next: false,
+        }
+    }
+
+    fn flush_positions(&mut self, force: bool) {
+        let delay = Duration::from_millis(400);
+        if let Some(t) = self.bar_pos_dirty_at {
+            if force || t.elapsed() >= delay {
+                self.db
+                    .set_setting("floating_bar_x", &(self.bar_pos.x.round() as i64).to_string());
+                self.db
+                    .set_setting("floating_bar_y", &(self.bar_pos.y.round() as i64).to_string());
+                self.bar_pos_dirty_at = None;
+            }
+        }
+        if let Some(t) = self.detailed_pos_dirty_at {
+            if force || t.elapsed() >= delay {
+                self.db.set_setting(
+                    "detailed_window_x",
+                    &(self.detailed_pos.x.round() as i64).to_string(),
+                );
+                self.db.set_setting(
+                    "detailed_window_y",
+                    &(self.detailed_pos.y.round() as i64).to_string(),
+                );
+                self.detailed_pos_dirty_at = None;
+            }
         }
     }
 
@@ -209,8 +247,10 @@ impl eframe::App for CopyPastaApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_events();
+        self.flush_positions(false);
 
         if self.should_exit {
+            self.flush_positions(true);
             hotkey::configure_windows_clipboard_override(false);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -219,8 +259,8 @@ impl eframe::App for CopyPastaApp {
         // Keep polling gently as fallback alongside instant wake_ui() calls.
         ctx.request_repaint_after(Duration::from_millis(250));
 
-        // 1. Floating Pill Bar Viewport (independent of always-alive 1x1 host)
-        if self.floating_bar.visible {
+        // 1. Floating Pill Bar Viewport (paused while screenshot overlay is active to prevent stutter)
+        if self.floating_bar.visible && !self.screenshot_overlay.active {
             let vp_id = egui::ViewportId::from_hash_of("floating_bar_vp");
             let builder = egui::ViewportBuilder::default()
                 .with_title(format!("{APP_NAME} Bar"))
@@ -233,7 +273,7 @@ impl eframe::App for CopyPastaApp {
                 .with_resizable(false);
 
             ctx.show_viewport_immediate(vp_id, builder, |ctx, _class| {
-                // Remember last dragged position across minimize / restore & restarts!
+                // Debounced position save (avoids SQLite disk writes mid-drag!)
                 if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
                     let pos = outer.min;
                     if pos.x >= 0.0
@@ -242,10 +282,7 @@ impl eframe::App for CopyPastaApp {
                             || (pos.y - self.bar_pos.y).abs() > 2.0)
                     {
                         self.bar_pos = pos;
-                        self.db
-                            .set_setting("floating_bar_x", &(pos.x.round() as i64).to_string());
-                        self.db
-                            .set_setting("floating_bar_y", &(pos.y.round() as i64).to_string());
+                        self.bar_pos_dirty_at = Some(Instant::now());
                     }
                 }
                 if ctx.input(|i| i.viewport().close_requested()) {
@@ -303,6 +340,17 @@ impl eframe::App for CopyPastaApp {
                 .with_resizable(true);
 
             ctx.show_viewport_immediate(vp_id, builder, |ctx, _class| {
+                if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+                    let pos = outer.min;
+                    if pos.x >= 0.0
+                        && pos.y >= 0.0
+                        && ((pos.x - self.detailed_pos.x).abs() > 2.0
+                            || (pos.y - self.detailed_pos.y).abs() > 2.0)
+                    {
+                        self.detailed_pos = pos;
+                        self.detailed_pos_dirty_at = Some(Instant::now());
+                    }
+                }
                 if self.focus_detailed_next {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     self.focus_detailed_next = false;
@@ -379,6 +427,7 @@ impl eframe::App for CopyPastaApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_positions(true);
         hotkey::configure_windows_clipboard_override(false);
     }
 }

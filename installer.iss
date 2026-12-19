@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-#define MyAppVersion "2.0.8"
+#define MyAppVersion "2.0.9"
 #endif
 #define MyAppName "Mistus Copy Pasta"
 #define MyAppPublisher "Mistus Project"
