@@ -1,0 +1,48 @@
+[package]
+name = "mistus-copy-pasta"
+version = "2.0.0"
+edition = "2021"
+authors = ["Mistus Project"]
+description = "Mistus Copy Pasta - Fast native Windows clipboard manager, screenshot suite, and 2FA TOTP authenticator."
+
+[[bin]]
+name = "MistusCopyPasta"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.31"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+data-encoding = "2"
+base64 = "0.22"
+regex = "1"
+url = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp", "tiff", "ico"] }
+crossbeam-channel = "0.5"
+rfd = "0.15"
+tray-icon = "0.19"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,341 @@
+//! Mistus Copy Pasta (Native Rust Port)
+//! Fast, low-memory Windows clipboard manager, screenshot suite, and 2FA TOTP authenticator.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod clipboard;
+mod database;
+mod hotkey;
+mod image_helper;
+mod paste_helper;
+mod security;
+mod state;
+mod theme;
+mod totp;
+mod tray;
+mod ui;
+mod version;
+
+use crossbeam_channel::{unbounded, Receiver, Sender};
+use database::Database;
+use eframe::egui;
+use paste_helper::PasteHelper;
+use state::AppEvent;
+use std::ptr;
+use std::time::Duration;
+use tray::TrayController;
+use ui::detailed_window::{DetailedAction, DetailedTab, DetailedWindow};
+use ui::floating_bar::{FloatingBar, FloatingBarAction};
+use ui::screenshot_overlay::{ScreenshotAction, ScreenshotOverlay};
+use ui::selection_badge::SelectionBadgeState;
+use ui::toast::ToastState;
+use ui::totp_dialog::TotpDialog;
+use version::{APP_MUTEX_NAME, APP_NAME};
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+use windows_sys::Win32::System::Threading::CreateMutexW;
+
+fn check_single_instance() -> Option<HANDLE> {
+    let wide: Vec<u16> = APP_MUTEX_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mutex = CreateMutexW(ptr::null(), 0, wide.as_ptr());
+        if mutex.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
+            return None;
+        }
+        Some(mutex)
+    }
+}
+
+struct CopyPastaApp {
+    db: Database,
+    paste_helper: PasteHelper,
+    _tray: Option<TrayController>,
+    rx: Receiver<AppEvent>,
+    _tx: Sender<AppEvent>,
+    floating_bar: FloatingBar,
+    detailed_window: DetailedWindow,
+    screenshot_overlay: ScreenshotOverlay,
+    selection_badge: SelectionBadgeState,
+    totp_dialog: TotpDialog,
+    toast: ToastState,
+    should_exit: bool,
+}
+
+impl CopyPastaApp {
+    fn new(cc: &eframe::CreationContext<'_>, db: Database, paste_helper: PasteHelper, tx: Sender<AppEvent>, rx: Receiver<AppEvent>) -> Self {
+        theme::apply_neobrutalist_style(&cc.egui_ctx);
+        let tray = TrayController::new(tx.clone()).ok();
+
+        let floating_bar = FloatingBar::new(&db);
+        let detailed_window = DetailedWindow::new(&db);
+
+        Self {
+            db,
+            paste_helper,
+            _tray: tray,
+            rx,
+            _tx: tx,
+            floating_bar,
+            detailed_window,
+            screenshot_overlay: ScreenshotOverlay::new(),
+            selection_badge: SelectionBadgeState::default(),
+            totp_dialog: TotpDialog::new(),
+            toast: ToastState::default(),
+            should_exit: false,
+        }
+    }
+
+    fn process_events(&mut self, ctx: &egui::Context) {
+        while let Ok(ev) = self.rx.try_recv() {
+            match ev {
+                AppEvent::ToggleDetailedWindow => {
+                    if self.detailed_window.visible {
+                        self.detailed_window.visible = false;
+                    } else {
+                        self.paste_helper.capture_foreground_window();
+                        self.detailed_window.refresh_all(&self.db);
+                        self.detailed_window.visible = true;
+                    }
+                }
+                AppEvent::OpenSettings => {
+                    self.detailed_window.active_tab = DetailedTab::Settings;
+                    self.detailed_window.refresh_all(&self.db);
+                    self.detailed_window.visible = true;
+                }
+                AppEvent::OpenAddTotp => {
+                    self.detailed_window.active_tab = DetailedTab::TwoFa;
+                    self.detailed_window.visible = true;
+                    self.totp_dialog.open_fresh();
+                }
+                AppEvent::TriggerScreenshot => {
+                    self.detailed_window.visible = false;
+                    self.selection_badge.hide();
+                    self.screenshot_overlay.capture_and_open();
+                }
+                AppEvent::ToggleFloatingBar => {
+                    let next = !self.floating_bar.visible;
+                    self.floating_bar.visible = next;
+                    self.db.set_bool_setting("floating_bar_enabled", next);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(next));
+                }
+                AppEvent::TrayPrimaryClick => {
+                    if !self.floating_bar.visible {
+                        self.floating_bar.visible = true;
+                        self.db.set_bool_setting("floating_bar_enabled", true);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    } else {
+                        self.detailed_window.visible = !self.detailed_window.visible;
+                        if self.detailed_window.visible {
+                            self.detailed_window.refresh_all(&self.db);
+                        }
+                    }
+                }
+                AppEvent::SelectionDetected { x, y } => {
+                    self.selection_badge.show_at(x, y);
+                }
+                AppEvent::SelectionCCopy => {
+                    self.selection_badge.hide();
+                    self.paste_helper.copy_selection_async();
+                }
+                AppEvent::SelectionCancelled => {
+                    self.selection_badge.hide();
+                }
+                AppEvent::ClipboardUpdated => {
+                    self.floating_bar.refresh(&self.db);
+                    if self.detailed_window.visible {
+                        self.detailed_window.refresh_all(&self.db);
+                    }
+                }
+                AppEvent::Toast(msg) => {
+                    self.toast.show(msg);
+                }
+                AppEvent::Exit => {
+                    self.should_exit = true;
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for CopyPastaApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.process_events(ctx);
+
+        if self.should_exit {
+            hotkey::configure_windows_clipboard_override(false);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        // Poll events promptly even when idle
+        ctx.request_repaint_after(Duration::from_millis(80));
+
+        // 1. Root viewport: Compact Floating Pill Bar
+        if self.floating_bar.visible {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    match self.floating_bar.render(ui, &self.db, &self.paste_helper) {
+                        FloatingBarAction::Expand => {
+                            self.paste_helper.capture_foreground_window();
+                            self.detailed_window.refresh_all(&self.db);
+                            self.detailed_window.visible = !self.detailed_window.visible;
+                        }
+                        FloatingBarAction::Screenshot => {
+                            self.detailed_window.visible = false;
+                            self.screenshot_overlay.capture_and_open();
+                        }
+                        FloatingBarAction::MinimizeToTray => {
+                            self.floating_bar.visible = false;
+                            self.db.set_bool_setting("floating_bar_enabled", false);
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                            self.toast.show("Minimized to system tray");
+                        }
+                        FloatingBarAction::Pasted(msg) => {
+                            self.toast.show(msg);
+                            if self.detailed_window.visible {
+                                self.detailed_window.refresh_all(&self.db);
+                            }
+                        }
+                        FloatingBarAction::ClearedTotp => {
+                            self.floating_bar.refresh(&self.db);
+                        }
+                        FloatingBarAction::None => {}
+                    }
+                    self.toast.render(ctx);
+                });
+        }
+
+        // 2. Detailed Clipboard Manager Flyout Viewport
+        if self.detailed_window.visible {
+            let vp_id = egui::ViewportId::from_hash_of("detailed_flyout_window");
+            let builder = egui::ViewportBuilder::default()
+                .with_title(APP_NAME)
+                .with_inner_size(egui::vec2(460.0, 620.0))
+                .with_min_inner_size(egui::vec2(380.0, 420.0))
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_always_on_top()
+                .with_resizable(true);
+
+            ctx.show_viewport_immediate(vp_id, builder, |ctx, _class| {
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    self.detailed_window.visible = false;
+                    return;
+                }
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE.fill(egui::Color32::TRANSPARENT))
+                    .show(ctx, |ui| {
+                        match self
+                            .detailed_window
+                            .render(ui, &self.db, &self.paste_helper)
+                        {
+                            DetailedAction::Hide => {
+                                self.detailed_window.visible = false;
+                            }
+                            DetailedAction::Screenshot => {
+                                self.detailed_window.visible = false;
+                                self.screenshot_overlay.capture_and_open();
+                            }
+                            DetailedAction::OpenAddTotp => {
+                                self.totp_dialog.open_fresh();
+                            }
+                            DetailedAction::Toast(msg) => {
+                                self.toast.show(msg);
+                                self.floating_bar.refresh(&self.db);
+                            }
+                            DetailedAction::RefreshBar => {
+                                self.floating_bar.refresh(&self.db);
+                            }
+                            DetailedAction::SettingsChanged => {
+                                self.floating_bar.visible =
+                                    self.db.get_bool_setting("floating_bar_enabled", true);
+                                self.floating_bar.refresh(&self.db);
+                            }
+                            DetailedAction::None => {}
+                        }
+                        if let Some(msg) = self.totp_dialog.show(ctx, &self.db) {
+                            self.detailed_window.refresh_all(&self.db);
+                            self.toast.show(msg);
+                        }
+                        self.toast.render(ctx);
+                    });
+            });
+        }
+
+        // 3. Screenshot Overlay Viewport
+        match self
+            .screenshot_overlay
+            .render(ctx, &self.db, &self.paste_helper)
+        {
+            ScreenshotAction::Completed(msg) => {
+                self.floating_bar.refresh(&self.db);
+                if self.detailed_window.visible {
+                    self.detailed_window.refresh_all(&self.db);
+                }
+                self.toast.show(msg);
+            }
+            ScreenshotAction::Cancelled => {}
+            ScreenshotAction::None => {}
+        }
+
+        // 4. Selection Quick-Copy 'C' Badge Viewport
+        if self.selection_badge.render(ctx) {
+            hotkey::set_selection_mode(false);
+            self.paste_helper.copy_selection_async();
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        hotkey::configure_windows_clipboard_override(false);
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let Some(_mutex) = check_single_instance() else {
+        return Ok(());
+    };
+
+    let db = Database::open_default().expect("Failed to initialize SQLite database");
+    let paste_helper = PasteHelper::new();
+    let (tx, rx) = unbounded::<AppEvent>();
+
+    // Start low-level Windows keyboard & mouse hooks
+    hotkey::start_hooks(
+        db.get_bool_setting("intercept_win_v", true),
+        db.get_bool_setting("custom_hotkey_enabled", true),
+        db.get_bool_setting("selection_c_copy_enabled", true),
+        db.get_bool_setting("screenshot_enabled", true),
+        tx.clone(),
+    );
+
+    // Start low-overhead clipboard sequence monitor
+    clipboard::start_clipboard_monitor(db.clone(), paste_helper.clone(), tx.clone());
+
+    let bar_visible = db.get_bool_setting("floating_bar_enabled", true);
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(format!("{APP_NAME} Bar"))
+            .with_inner_size(egui::vec2(760.0, 52.0))
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_visible(bar_visible)
+            .with_resizable(false),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        APP_NAME,
+        native_options,
+        Box::new(move |cc| Ok(Box::new(CopyPastaApp::new(cc, db, paste_helper, tx, rx)))),
+    )
+}

@@ -6,6 +6,7 @@ __pycache__/
 # PyInstaller / Build artifacts
 build/
 dist/
+rust/target/
 setup_dist/
 Output/
 *.manifest

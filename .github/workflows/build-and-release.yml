@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Windows Installer & Release
+    name: Build Windows Installer & Release (Rust)
     runs-on: windows-latest
     env:
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -24,17 +24,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
+      - name: Set up Rust Stable Toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Python Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
 
       - name: Install Inno Setup Compiler
         run: |
@@ -43,14 +39,23 @@ jobs:
 
       - name: Extract Application Version
         id: get_version
+        shell: pwsh
         run: |
-          $ver = python -c "from app.version import APP_VERSION; print(APP_VERSION)"
+          $match = Select-String -Path "rust\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) {
+            throw "Could not extract version from rust\Cargo.toml"
+          }
+          $ver = $match.Matches[0].Groups[1].Value
           echo "APP_VERSION=$ver" >> $env:GITHUB_ENV
           echo "Detected version: $ver"
 
-      - name: Build Standalone Binaries with PyInstaller
-        run: |
-          python -m PyInstaller CopyPasta.spec --noconfirm
+      - name: Run Rust Unit Tests
+        working-directory: rust
+        run: cargo test --locked
+
+      - name: Build Native Release Binary
+        working-directory: rust
+        run: cargo build --release --locked
 
       - name: Compile Windows Setup Installer with Inno Setup
         run: |
@@ -97,6 +102,7 @@ jobs:
           body_path: RELEASE_NOTES.md
           files: |
             Mistus_Copy_Pasta_Setup_*.exe
+            rust/target/release/MistusCopyPasta.exe
           draft: false
           prerelease: false
         env:
