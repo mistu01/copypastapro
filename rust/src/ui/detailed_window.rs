@@ -728,8 +728,6 @@ impl DetailedWindow {
         let mut changed = false;
 
         let mut intercept_win_v = db.get_bool_setting("intercept_win_v", true);
-        let mut custom_hotkey = db.get_bool_setting("custom_hotkey_enabled", true);
-        let mut selection_c = db.get_bool_setting("selection_c_copy_enabled", true);
         let mut screenshot_on = db.get_bool_setting("screenshot_enabled", true);
         let mut auto_paste = db.get_bool_setting("auto_paste_on_select", true);
         let mut bar_enabled = db.get_bool_setting("floating_bar_enabled", true);
@@ -746,26 +744,6 @@ impl DetailedWindow {
                 .intercept_win_v
                 .store(intercept_win_v, std::sync::atomic::Ordering::Relaxed);
             hotkey::configure_windows_clipboard_override(intercept_win_v);
-            changed = true;
-        }
-        if ui
-            .checkbox(&mut custom_hotkey, "Enable Ctrl + Shift + V shortcut")
-            .changed()
-        {
-            db.set_bool_setting("custom_hotkey_enabled", custom_hotkey);
-            hotkey::config()
-                .custom_hotkey_enabled
-                .store(custom_hotkey, std::sync::atomic::Ordering::Relaxed);
-            changed = true;
-        }
-        if ui
-            .checkbox(&mut selection_c, "Quick Copy on Selection (press 'C' after dragging)")
-            .changed()
-        {
-            db.set_bool_setting("selection_c_copy_enabled", selection_c);
-            hotkey::config()
-                .selection_c_copy_enabled
-                .store(selection_c, std::sync::atomic::Ordering::Relaxed);
             changed = true;
         }
         if ui

@@ -28,7 +28,6 @@ use tray::TrayController;
 use ui::detailed_window::{DetailedAction, DetailedTab, DetailedWindow};
 use ui::floating_bar::{FloatingBar, FloatingBarAction};
 use ui::screenshot_overlay::{ScreenshotAction, ScreenshotOverlay};
-use ui::selection_badge::SelectionBadgeState;
 use ui::toast::ToastState;
 use ui::totp_dialog::TotpDialog;
 use version::{APP_MUTEX_NAME, APP_NAME};
@@ -106,7 +105,6 @@ struct CopyPastaApp {
     floating_bar: FloatingBar,
     detailed_window: DetailedWindow,
     screenshot_overlay: ScreenshotOverlay,
-    selection_badge: SelectionBadgeState,
     totp_dialog: TotpDialog,
     toast: ToastState,
     should_exit: bool,
@@ -143,7 +141,6 @@ impl CopyPastaApp {
             floating_bar,
             detailed_window,
             screenshot_overlay: ScreenshotOverlay::new(),
-            selection_badge: SelectionBadgeState::default(),
             totp_dialog: TotpDialog::new(),
             toast: ToastState::default(),
             should_exit: false,
@@ -209,7 +206,6 @@ impl CopyPastaApp {
                 }
                 AppEvent::TriggerScreenshot => {
                     self.detailed_window.visible = false;
-                    self.selection_badge.hide();
                     self.screenshot_overlay.capture_and_open();
                 }
                 AppEvent::ToggleFloatingBar => {
@@ -230,16 +226,6 @@ impl CopyPastaApp {
                     } else {
                         self.open_detailed();
                     }
-                }
-                AppEvent::SelectionDetected { x, y } => {
-                    self.selection_badge.show_at(x, y);
-                }
-                AppEvent::SelectionCCopy => {
-                    self.selection_badge.hide();
-                    self.paste_helper.copy_selection_async();
-                }
-                AppEvent::SelectionCancelled => {
-                    self.selection_badge.hide();
                 }
                 AppEvent::ClipboardUpdated => {
                     self.floating_bar.refresh(&self.db);
@@ -437,12 +423,6 @@ impl eframe::App for CopyPastaApp {
             ScreenshotAction::Cancelled => {}
             ScreenshotAction::None => {}
         }
-
-        // 4. Selection Quick-Copy 'C' Badge Viewport
-        if self.selection_badge.render(ctx) {
-            hotkey::set_selection_mode(false);
-            self.paste_helper.copy_selection_async();
-        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -460,11 +440,9 @@ fn main() -> eframe::Result<()> {
     let paste_helper = PasteHelper::new();
     let (tx, rx) = unbounded::<AppEvent>();
 
-    // Start low-level Windows keyboard & mouse hooks
+    // Start low-level Windows keyboard hook (Win+V & PrintScreen)
     hotkey::start_hooks(
         db.get_bool_setting("intercept_win_v", true),
-        db.get_bool_setting("custom_hotkey_enabled", true),
-        db.get_bool_setting("selection_c_copy_enabled", true),
         db.get_bool_setting("screenshot_enabled", true),
         tx.clone(),
     );
