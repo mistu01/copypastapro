@@ -42,6 +42,8 @@ pub struct DetailedWindow {
     pinned_items: Vec<ClipboardItem>,
     totp_accounts: Vec<TotpAccount>,
     thumb_cache: HashMap<String, TextureHandle>,
+    dragging_pinned_id: Option<i64>,
+    drag_pinned_label: String,
 }
 
 impl DetailedWindow {
@@ -54,6 +56,8 @@ impl DetailedWindow {
             pinned_items: Vec::new(),
             totp_accounts: Vec::new(),
             thumb_cache: HashMap::new(),
+            dragging_pinned_id: None,
+            drag_pinned_label: String::new(),
         };
         win.refresh_all(db);
         win
@@ -214,6 +218,10 @@ impl DetailedWindow {
                                     .add_sized([cols[i].available_width(), 26.0], btn)
                                     .clicked()
                                 {
+                                    if self.active_tab != tab {
+                                        self.dragging_pinned_id = None;
+                                        self.drag_pinned_label.clear();
+                                    }
                                     self.active_tab = tab;
                                     self.refresh_all(db);
                                 }
@@ -245,7 +253,12 @@ impl DetailedWindow {
             });
 
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            action = DetailedAction::Hide;
+            if self.dragging_pinned_id.is_some() {
+                self.dragging_pinned_id = None;
+                self.drag_pinned_label.clear();
+            } else {
+                action = DetailedAction::Hide;
+            }
         }
 
         action
@@ -260,6 +273,46 @@ impl DetailedWindow {
         is_pinned_tab: bool,
         action: &mut DetailedAction,
     ) {
+        if is_pinned_tab {
+            let mut max_pinned = db.get_i64_setting("max_pinned_slots", 20).clamp(1, 50);
+            let total_pinned = db.get_pinned_count();
+            egui::Frame::NONE
+                .fill(BG_TAB_BAR)
+                .stroke(Stroke::new(1.5_f32, BORDER_BLACK))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        badge(
+                            ui,
+                            &format!("{total_pinned}/{max_pinned}"),
+                            ACCENT_YELLOW,
+                            egui::Color32::BLACK,
+                        );
+                        ui.label(
+                            RichText::new("Max pinned entries:")
+                                .color(TEXT_MUTED)
+                                .size(11.5)
+                                .strong(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_sized(
+                                    [130.0, 18.0],
+                                    egui::Slider::new(&mut max_pinned, 1..=50),
+                                )
+                                .changed()
+                            {
+                                db.set_setting("max_pinned_slots", &max_pinned.to_string());
+                                self.pinned_items = db.get_pinned_items();
+                                *action = DetailedAction::SettingsChanged;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
+        }
+
         if items.is_empty() {
             ui.add_space(32.0);
             ui.vertical_centered(|ui| {
@@ -303,14 +356,46 @@ impl DetailedWindow {
 
         let mut needs_refresh = false;
         let card_w = (ui.available_width() - 8.0).max(160.0);
+        let active_drag_id = if is_pinned_tab {
+            self.dragging_pinned_id
+        } else {
+            None
+        };
+        let mut started_drag: Option<(i64, String)> = None;
+        let mut card_rects: Vec<(i64, egui::Rect)> = Vec::with_capacity(items.len());
 
         for item in items {
             let (bg, fg, type_label) = content_type_color(&item.content_type);
-            let card_border = if item.is_pinned {
+            let is_being_dragged = active_drag_id == Some(item.id);
+            let card_border = if is_being_dragged {
+                ACCENT_CYAN
+            } else if item.is_pinned {
                 ACCENT_YELLOW
             } else {
                 BORDER_BLACK
             };
+
+            let drag_label = if item.content_type == "image" {
+                item.image_meta()
+                    .map(|m| format!("Image {}x{}", m.width, m.height))
+                    .unwrap_or_else(|| "Image".to_string())
+            } else {
+                let one_line = item
+                    .content
+                    .replace(['\r', '\n', '\t'], " ")
+                    .trim()
+                    .to_string();
+                let mut chars = one_line.chars();
+                let short: String = chars.by_ref().take(24).collect();
+                if chars.next().is_some() {
+                    format!("{short}…")
+                } else {
+                    short
+                }
+            };
+
+            let mut clicked_card = false;
+            let mut body_hovered = false;
 
             let resp = egui::Frame::NONE
                 .fill(BG_SURFACE)
@@ -326,6 +411,12 @@ impl DetailedWindow {
                 .show(ui, |ui| {
                     ui.set_width(card_w - 20.0);
                     ui.horizontal(|ui| {
+                        if is_pinned_tab {
+                            let grip = icons::grip_widget(ui, 16.0, 20.0, ACCENT_YELLOW);
+                            if grip.drag_started_by(egui::PointerButton::Primary) {
+                                started_drag = Some((item.id, drag_label.clone()));
+                            }
+                        }
                         badge(ui, type_label, bg, fg);
                         if item.is_pinned {
                             badge(
@@ -403,80 +494,100 @@ impl DetailedWindow {
 
                     ui.add_space(4.0);
 
-                    if item.content_type == "image" {
-                        if let Some(meta) = item.image_meta() {
-                            let thumb_key = meta.hash.clone();
-                            let tex = if let Some(t) = self.thumb_cache.get(&thumb_key) {
-                                Some(t.clone())
-                            } else {
-                                let p = if !meta.thumb_path.is_empty()
-                                    && Path::new(&meta.thumb_path).is_file()
-                                {
-                                    &meta.thumb_path
+                    let body_out = ui.scope(|ui| {
+                        ui.set_min_width((card_w - 20.0).max(120.0));
+                        if item.content_type == "image" {
+                            if let Some(meta) = item.image_meta() {
+                                let thumb_key = meta.hash.clone();
+                                let tex = if let Some(t) = self.thumb_cache.get(&thumb_key) {
+                                    Some(t.clone())
                                 } else {
-                                    &meta.image_path
+                                    let p = if !meta.thumb_path.is_empty()
+                                        && Path::new(&meta.thumb_path).is_file()
+                                    {
+                                        &meta.thumb_path
+                                    } else {
+                                        &meta.image_path
+                                    };
+                                    image::open(p).ok().map(|img| {
+                                        let ci = dynamic_to_color_image(&img);
+                                        let handle = ui.ctx().load_texture(
+                                            format!("thumb_{thumb_key}"),
+                                            ci,
+                                            egui::TextureOptions::LINEAR,
+                                        );
+                                        self.thumb_cache.insert(thumb_key, handle.clone());
+                                        handle
+                                    })
                                 };
-                                image::open(p).ok().map(|img| {
-                                    let ci = dynamic_to_color_image(&img);
-                                    let handle = ui.ctx().load_texture(
-                                        format!("thumb_{thumb_key}"),
-                                        ci,
-                                        egui::TextureOptions::LINEAR,
-                                    );
-                                    self.thumb_cache.insert(thumb_key, handle.clone());
-                                    handle
-                                })
-                            };
 
-                            if let Some(handle) = tex {
-                                ui.add(
-                                    egui::Image::new(&handle)
-                                        .max_height(88.0)
-                                        .corner_radius(CornerRadius::same(6)),
+                                if let Some(handle) = tex {
+                                    ui.add(
+                                        egui::Image::new(&handle)
+                                            .max_height(88.0)
+                                            .corner_radius(CornerRadius::same(6)),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} x {}  |  {}  |  {}",
+                                        meta.width,
+                                        meta.height,
+                                        meta.format,
+                                        format_file_size(meta.size_bytes)
+                                    ))
+                                    .color(TEXT_MUTED)
+                                    .size(11.0),
                                 );
+                            } else {
+                                ui.label(RichText::new("Image entry").color(TEXT_MUTED));
                             }
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} x {}  |  {}  |  {}",
-                                    meta.width,
-                                    meta.height,
-                                    meta.format,
-                                    format_file_size(meta.size_bytes)
-                                ))
-                                .color(TEXT_MUTED)
-                                .size(11.0),
+                        } else {
+                            let preview: String = item
+                                .content
+                                .lines()
+                                .take(3)
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            let display = if preview.chars().count() > 160 {
+                                let s: String = preview.chars().take(160).collect();
+                                format!("{s}…")
+                            } else {
+                                preview
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(display).color(TEXT_PRIMARY).size(12.5),
+                                )
+                                .wrap(),
                             );
-                        } else {
-                            ui.label(RichText::new("Image entry").color(TEXT_MUTED));
                         }
+                    });
+
+                    let body_sense = if is_pinned_tab {
+                        egui::Sense::click_and_drag()
                     } else {
-                        let preview: String = item
-                            .content
-                            .lines()
-                            .take(3)
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let display = if preview.chars().count() > 160 {
-                            let s: String = preview.chars().take(160).collect();
-                            format!("{s}…")
-                        } else {
-                            preview
-                        };
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(display).color(TEXT_PRIMARY).size(12.5),
-                            )
-                            .wrap(),
-                        );
+                        egui::Sense::click()
+                    };
+                    let body_resp = ui
+                        .interact(
+                            body_out.response.rect,
+                            egui::Id::new(("clip_body", item.id)),
+                            body_sense,
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+                    if is_pinned_tab && body_resp.drag_started_by(egui::PointerButton::Primary) {
+                        started_drag = Some((item.id, drag_label.clone()));
                     }
+                    body_hovered = body_resp.hovered();
+                    clicked_card = body_resp.clicked();
                 });
 
-            let card_click = ui.interact(
-                resp.response.rect,
-                egui::Id::new(("clip_card", item.id)),
-                egui::Sense::click(),
-            );
-            if card_click.hovered() {
+            if is_pinned_tab {
+                card_rects.push((item.id, resp.response.rect));
+            }
+            if active_drag_id.is_none() && body_hovered {
                 ui.painter().rect_stroke(
                     resp.response.rect,
                     CornerRadius::same(9),
@@ -484,7 +595,7 @@ impl DetailedWindow {
                     egui::StrokeKind::Inside,
                 );
             }
-            if card_click.clicked() {
+            if active_drag_id.is_none() && clicked_card {
                 if item.content_type == "image" {
                     if let Some(meta) = item.image_meta() {
                         if clipboard::copy_history_image(&meta, paste_helper) {
@@ -508,6 +619,88 @@ impl DetailedWindow {
             }
 
             ui.add_space(6.0);
+        }
+
+        // Complete or render active pinned card drag-and-drop reorder
+        if is_pinned_tab {
+            if let Some(src_id) = self.dragging_pinned_id {
+                let (pointer_pos, primary_down, primary_released) = ui.ctx().input(|i| {
+                    (
+                        i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()),
+                        i.pointer.primary_down(),
+                        i.pointer.primary_released(),
+                    )
+                });
+                let target = pointer_pos.and_then(|pos| {
+                    card_rects
+                        .iter()
+                        .find(|(_, r)| {
+                            pos.x >= r.min.x - 16.0
+                                && pos.x <= r.max.x + 16.0
+                                && pos.y >= r.min.y - 3.0
+                                && pos.y <= r.max.y + 3.0
+                        })
+                        .map(|(id, r)| (*id, *r))
+                });
+
+                if let Some((tgt_id, tgt_rect)) = target {
+                    if tgt_id != src_id {
+                        ui.painter().rect_stroke(
+                            tgt_rect,
+                            CornerRadius::same(9),
+                            Stroke::new(3.0_f32, ACCENT_MINT),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+
+                if let Some(pos) = pointer_pos {
+                    let ghost_layer = egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::new("pinned_drag_ghost"),
+                    );
+                    let gp = ui.ctx().layer_painter(ghost_layer);
+                    let galley = gp.layout_no_wrap(
+                        self.drag_pinned_label.clone(),
+                        egui::FontId::proportional(11.5),
+                        egui::Color32::BLACK,
+                    );
+                    let ghost_size = galley.size() + egui::vec2(16.0, 8.0);
+                    let ghost_rect = egui::Rect::from_center_size(
+                        pos + egui::vec2(0.0, -14.0),
+                        ghost_size,
+                    );
+                    gp.rect(
+                        ghost_rect,
+                        CornerRadius::same(7),
+                        ACCENT_YELLOW,
+                        Stroke::new(2.0_f32, BORDER_BLACK),
+                        egui::StrokeKind::Inside,
+                    );
+                    gp.galley(
+                        ghost_rect.center() - galley.size() * 0.5_f32,
+                        galley,
+                        egui::Color32::BLACK,
+                    );
+                }
+
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                ui.ctx().request_repaint();
+
+                if primary_released || !primary_down {
+                    if let Some((tgt_id, _)) = target {
+                        if tgt_id != src_id && db.swap_pinned_slots(src_id, tgt_id) {
+                            needs_refresh = true;
+                        }
+                    }
+                    self.dragging_pinned_id = None;
+                    self.drag_pinned_label.clear();
+                }
+            } else if let Some((id, label)) = started_drag {
+                self.dragging_pinned_id = Some(id);
+                self.drag_pinned_label = label;
+                ui.ctx().request_repaint();
+            }
         }
 
         if needs_refresh {
@@ -732,6 +925,7 @@ impl DetailedWindow {
         let mut auto_paste = db.get_bool_setting("auto_paste_on_select", true);
         let mut bar_enabled = db.get_bool_setting("floating_bar_enabled", true);
         let mut bar_count = db.get_i64_setting("floating_bar_entry_count", 5);
+        let mut max_pinned = db.get_i64_setting("max_pinned_slots", 20).clamp(1, 50);
         let mut max_history = db.get_i64_setting("max_history_count", 500);
 
         ui.label(RichText::new("Hotkeys & Capture").color(ACCENT_YELLOW).strong());
@@ -782,6 +976,15 @@ impl DetailedWindow {
             ui.label("Floating bar items:");
             if ui.add(egui::Slider::new(&mut bar_count, 1..=10)).changed() {
                 db.set_setting("floating_bar_entry_count", &bar_count.to_string());
+                changed = true;
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Max pinned entries:");
+            if ui.add(egui::Slider::new(&mut max_pinned, 1..=50)).changed() {
+                db.set_setting("max_pinned_slots", &max_pinned.to_string());
+                self.refresh_all(db);
                 changed = true;
             }
         });

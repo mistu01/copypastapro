@@ -19,6 +19,7 @@ pub enum FloatingBarAction {
     MinimizeToTray,
     Pasted(String),
     ClearedTotp,
+    Reordered,
 }
 
 pub struct FloatingBar {
@@ -26,6 +27,8 @@ pub struct FloatingBar {
     pub collapsed: bool,
     items: Vec<ClipboardItem>,
     last_sent_size: egui::Vec2,
+    dragging_pill_id: Option<i64>,
+    drag_pill_label: String,
 }
 
 impl FloatingBar {
@@ -39,6 +42,8 @@ impl FloatingBar {
             collapsed,
             items,
             last_sent_size: vec2(0.0, 0.0),
+            dragging_pill_id: None,
+            drag_pill_label: String::new(),
         }
     }
 
@@ -154,6 +159,10 @@ impl FloatingBar {
                     }
 
                     // Clipboard item chips (hidden when collapsed!)
+                    let active_drag_id = self.dragging_pill_id;
+                    let mut started_drag: Option<(i64, String)> = None;
+                    let mut pinned_rects: Vec<(i64, egui::Rect)> = Vec::new();
+
                     if !self.collapsed {
                         let items_snapshot = self.items.clone();
                         for item in items_snapshot {
@@ -174,7 +183,10 @@ impl FloatingBar {
                                 truncate_chars(&one_line, 16)
                             };
 
-                            let border = if item.is_pill_pinned {
+                            let is_being_dragged = active_drag_id == Some(item.id);
+                            let border = if is_being_dragged {
+                                ACCENT_CYAN
+                            } else if item.is_pill_pinned {
                                 ACCENT_YELLOW
                             } else {
                                 BORDER_BLACK
@@ -207,15 +219,34 @@ impl FloatingBar {
                                     });
                                 });
 
+                            if item.is_pill_pinned {
+                                pinned_rects.push((item.id, chip_out.response.rect));
+                            }
+
+                            let chip_sense = if item.is_pill_pinned {
+                                egui::Sense::click_and_drag()
+                            } else {
+                                egui::Sense::click()
+                            };
                             let chip_resp = ui
                                 .interact(
                                     chip_out.response.rect,
                                     egui::Id::new(("pill_chip", item.id)),
-                                    egui::Sense::click(),
+                                    chip_sense,
                                 )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                .on_hover_cursor(if item.is_pill_pinned {
+                                    egui::CursorIcon::Grab
+                                } else {
+                                    egui::CursorIcon::PointingHand
+                                });
 
-                            if chip_resp.hovered() {
+                            if item.is_pill_pinned
+                                && chip_resp.drag_started_by(egui::PointerButton::Primary)
+                            {
+                                started_drag = Some((item.id, label.clone()));
+                            }
+
+                            if active_drag_id.is_none() && chip_resp.hovered() {
                                 ui.painter().rect_stroke(
                                     chip_out.response.rect,
                                     CornerRadius::same(7),
@@ -224,7 +255,7 @@ impl FloatingBar {
                                 );
                             }
 
-                            if chip_resp.clicked() {
+                            if active_drag_id.is_none() && chip_resp.clicked() {
                                 if is_image {
                                     if let Some(meta) = item.image_meta() {
                                         if clipboard::copy_history_image(&meta, paste_helper) {
@@ -258,6 +289,97 @@ impl FloatingBar {
                                     .size(11.5),
                             );
                         }
+                    }
+
+                    // Complete or render active pill-pinned chip drag-and-drop reorder
+                    if !self.collapsed {
+                        if let Some(src_id) = self.dragging_pill_id {
+                            let (pointer_pos, primary_down, primary_released) =
+                                ui.ctx().input(|i| {
+                                    (
+                                        i.pointer
+                                            .interact_pos()
+                                            .or_else(|| i.pointer.latest_pos()),
+                                        i.pointer.primary_down(),
+                                        i.pointer.primary_released(),
+                                    )
+                                });
+                            let target = pointer_pos.and_then(|pos| {
+                                pinned_rects
+                                    .iter()
+                                    .find(|(_, r)| {
+                                        pos.x >= r.min.x - 3.0
+                                            && pos.x <= r.max.x + 3.0
+                                            && pos.y >= r.min.y - 10.0
+                                            && pos.y <= r.max.y + 10.0
+                                    })
+                                    .map(|(id, r)| (*id, *r))
+                            });
+
+                            if let Some((tgt_id, tgt_rect)) = target {
+                                if tgt_id != src_id {
+                                    ui.painter().rect_stroke(
+                                        tgt_rect,
+                                        CornerRadius::same(7),
+                                        Stroke::new(3.0_f32, ACCENT_MINT),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                            }
+
+                            if let Some(pos) = pointer_pos {
+                                let bar_center_y = ui.max_rect().center().y;
+                                let ghost_layer = egui::LayerId::new(
+                                    egui::Order::Tooltip,
+                                    egui::Id::new("pill_drag_ghost"),
+                                );
+                                let gp = ui.ctx().layer_painter(ghost_layer);
+                                let galley = gp.layout_no_wrap(
+                                    self.drag_pill_label.clone(),
+                                    egui::FontId::proportional(11.0),
+                                    egui::Color32::BLACK,
+                                );
+                                let ghost_rect = egui::Rect::from_center_size(
+                                    egui::pos2(pos.x, bar_center_y),
+                                    galley.size() + vec2(12.0, 6.0),
+                                );
+                                gp.rect(
+                                    ghost_rect,
+                                    CornerRadius::same(6),
+                                    ACCENT_YELLOW,
+                                    Stroke::new(2.0_f32, BORDER_BLACK),
+                                    egui::StrokeKind::Inside,
+                                );
+                                gp.galley(
+                                    ghost_rect.center() - galley.size() * 0.5_f32,
+                                    galley,
+                                    egui::Color32::BLACK,
+                                );
+                            }
+
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            ui.ctx().request_repaint();
+
+                            if primary_released || !primary_down {
+                                if let Some((tgt_id, _)) = target {
+                                    if tgt_id != src_id
+                                        && db.swap_pill_pinned_slots(src_id, tgt_id)
+                                    {
+                                        self.refresh(db);
+                                        action = FloatingBarAction::Reordered;
+                                    }
+                                }
+                                self.dragging_pill_id = None;
+                                self.drag_pill_label.clear();
+                            }
+                        } else if let Some((id, label)) = started_drag {
+                            self.dragging_pill_id = Some(id);
+                            self.drag_pill_label = label;
+                            ui.ctx().request_repaint();
+                        }
+                    } else if self.dragging_pill_id.is_some() {
+                        self.dragging_pill_id = None;
+                        self.drag_pill_label.clear();
                     }
 
                     // Thin vertical divider

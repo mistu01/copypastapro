@@ -527,7 +527,7 @@ impl Database {
     }
 
     pub fn get_pinned_items(&self) -> Vec<ClipboardItem> {
-        let lim = self.get_i64_setting("max_pinned_slots", 20).clamp(1, 20);
+        let lim = self.get_i64_setting("max_pinned_slots", 20).clamp(1, 50);
         let conn = self.conn.lock().unwrap();
         let mut stmt = match conn.prepare(
             "SELECT * FROM clipboard_items
@@ -541,6 +541,17 @@ impl Database {
         stmt.query_map(params![lim], row_to_item)
             .map(|iter| iter.flatten().collect())
             .unwrap_or_default()
+    }
+
+    pub fn get_pinned_count(&self) -> usize {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM clipboard_items WHERE is_pinned = 1",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        .max(0) as usize
     }
 
     pub fn get_pill_pinned_items(&self, limit: Option<i64>) -> Vec<ClipboardItem> {
@@ -623,7 +634,7 @@ impl Database {
     }
 
     pub fn pin_item(&self, item_id: i64) -> (bool, String) {
-        let max_slots = self.get_i64_setting("max_pinned_slots", 20).clamp(1, 20);
+        let max_slots = self.get_i64_setting("max_pinned_slots", 20).clamp(1, 50);
         let conn = self.conn.lock().unwrap();
         let row: Option<(i64, Option<i64>)> = conn
             .query_row(
@@ -664,7 +675,7 @@ impl Database {
 
         let available = (1..=max_slots)
             .find(|slot| !used_slots.contains(slot))
-            .unwrap_or(1);
+            .unwrap_or(max_slots);
 
         let _ = conn.execute(
             "UPDATE clipboard_items SET is_pinned = 1, pin_slot = ?1, last_used_at = ?2 WHERE id = ?3",
@@ -681,6 +692,70 @@ impl Database {
         )
         .unwrap_or(0)
             > 0
+    }
+
+    fn swap_slot_column(
+        &self,
+        flag_col: &str,
+        slot_col: &str,
+        item_a_id: i64,
+        item_b_id: i64,
+    ) -> bool {
+        if item_a_id == item_b_id {
+            return true;
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let Ok(tx) = conn.transaction() else {
+            return false;
+        };
+        let select_sql = format!(
+            "SELECT id, {slot_col} FROM clipboard_items WHERE {flag_col} = 1 ORDER BY {slot_col} ASC, id DESC"
+        );
+        let mut rows: Vec<(i64, Option<i64>)> = {
+            let Ok(mut stmt) = tx.prepare(&select_sql) else {
+                return false;
+            };
+            let collected = match stmt.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+            }) {
+                Ok(it) => it.flatten().collect(),
+                Err(_) => return false,
+            };
+            collected
+        };
+        let Some(pos_a) = rows.iter().position(|(id, _)| *id == item_a_id) else {
+            return false;
+        };
+        let Some(pos_b) = rows.iter().position(|(id, _)| *id == item_b_id) else {
+            return false;
+        };
+        let update_sql = format!("UPDATE clipboard_items SET {slot_col} = ?1 WHERE id = ?2");
+        if let (Some(sa), Some(sb)) = (rows[pos_a].1, rows[pos_b].1) {
+            if sa != sb {
+                if tx.execute(&update_sql, params![sb, item_a_id]).is_err()
+                    || tx.execute(&update_sql, params![sa, item_b_id]).is_err()
+                {
+                    return false;
+                }
+                return tx.commit().is_ok();
+            }
+        }
+        // Fallback when either slot is NULL or duplicates exist: swap positions and renumber 1..=len
+        rows.swap(pos_a, pos_b);
+        for (idx, (id, _)) in rows.iter().enumerate() {
+            if tx.execute(&update_sql, params![(idx + 1) as i64, *id]).is_err() {
+                return false;
+            }
+        }
+        tx.commit().is_ok()
+    }
+
+    pub fn swap_pinned_slots(&self, item_a_id: i64, item_b_id: i64) -> bool {
+        self.swap_slot_column("is_pinned", "pin_slot", item_a_id, item_b_id)
+    }
+
+    pub fn swap_pill_pinned_slots(&self, item_a_id: i64, item_b_id: i64) -> bool {
+        self.swap_slot_column("is_pill_pinned", "pill_pin_slot", item_a_id, item_b_id)
     }
 
     pub fn pin_pill_item(&self, item_id: i64, max_limit: i64) -> (bool, String) {
@@ -927,5 +1002,40 @@ mod tests {
         let pinned = db.get_pinned_items();
         assert_eq!(pinned.len(), 1);
         assert_eq!(pinned[0].id, a);
+    }
+
+    #[test]
+    fn test_swap_pinned_and_pill_slots() {
+        let db = Database::open_in_memory().unwrap();
+        let a = db.add_clipboard_item("alpha").unwrap();
+        let b = db.add_clipboard_item("beta").unwrap();
+        let c = db.add_clipboard_item("gamma").unwrap();
+
+        assert!(db.pin_item(a).0);
+        assert!(db.pin_item(b).0);
+        assert!(db.pin_item(c).0);
+        assert_eq!(db.get_pinned_count(), 3);
+
+        // Swap #1 (alpha) and #3 (gamma)
+        assert!(db.swap_pinned_slots(a, c));
+        let pinned: Vec<i64> = db.get_pinned_items().into_iter().map(|i| i.id).collect();
+        assert_eq!(pinned, vec![c, b, a]);
+
+        // Max pinned entries limits displayed items without deleting them
+        db.set_setting("max_pinned_slots", "2");
+        assert_eq!(db.get_pinned_items().len(), 2);
+        assert_eq!(db.get_pinned_count(), 3);
+        assert!(!db.pin_item(db.add_clipboard_item("delta").unwrap()).0);
+
+        // Pill bar drag-and-drop swap
+        assert!(db.pin_pill_item(a, 5).0);
+        assert!(db.pin_pill_item(b, 5).0);
+        assert!(db.swap_pill_pinned_slots(a, b));
+        let pill_ids: Vec<i64> = db
+            .get_pill_pinned_items(None)
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(pill_ids, vec![b, a]);
     }
 }

@@ -323,6 +323,11 @@ impl eframe::App for CopyPastaApp {
                             FloatingBarAction::ClearedTotp => {
                                 self.floating_bar.refresh(&self.db);
                             }
+                            FloatingBarAction::Reordered => {
+                                if self.detailed_window.visible {
+                                    self.detailed_window.refresh_all(&self.db);
+                                }
+                            }
                             FloatingBarAction::None => {}
                         }
                         self.toast.render(ctx);
